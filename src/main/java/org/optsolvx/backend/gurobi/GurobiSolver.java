@@ -158,7 +158,7 @@ public final class GurobiSolver implements LPSolverAdapter {
 
             final double divisor = constraintDivisor(row);
 
-            
+
 
             if (hasSmallCoefficient(row, divisor)) {
 
