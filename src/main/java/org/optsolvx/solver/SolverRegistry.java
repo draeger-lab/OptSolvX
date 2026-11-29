@@ -14,11 +14,40 @@ public final class SolverRegistry {
         // Built-ins
         register("commons-math", CommonsMathSolver::new);
         register("ojalgo", OjAlgoSolver::new);
+        register("gurobi", SolverRegistry::createGurobi);
 
         // Example aliases
         registerAlias("commonsmath", "commons-math");
         registerAlias("cm", "commons-math");
         registerAlias("oj", "ojalgo");
+    }
+
+    // Load the optional Gurobi backend only when selected.
+    private static LPSolverAdapter createGurobi() {
+        try {
+            Class.forName(
+                    "com.gurobi.gurobi.GRBModel",
+                    false,
+                    SolverRegistry.class.getClassLoader()
+            );
+
+            return Class.forName(
+                            "org.optsolvx.backend.gurobi.GurobiSolver"
+                    ).asSubclass(LPSolverAdapter.class)
+                    .getDeclaredConstructor()
+                    .newInstance();
+
+        } catch (ClassNotFoundException ex) {
+            throw new IllegalStateException(
+                    "Gurobi requires com.gurobi:gurobi on the runtime classpath.",
+                    ex
+            );
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            throw new IllegalStateException(
+                    "Cannot load the Gurobi backend. Check the runtime dependencies.",
+                    ex
+            );
+        }
     }
 
     private static String norm(String s) {
