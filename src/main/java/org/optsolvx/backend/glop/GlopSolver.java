@@ -53,18 +53,16 @@ public final class GlopSolver implements LPSolverAdapter {
         try {
             Loader.loadNativeLibraries();
 
-            MPSolver solver = MPSolver.createSolver("GLOP");
+            AttemptResult first = solveAttempt(model, false);
 
-            if (solver == null) {
-                throw new IllegalStateException(
-                        "Could not initialize the GLOP backend.");
+            if (!first.abnormal) {
+                return first.solution;
             }
 
-            try {
-                return optimize(model, solver);
-            } finally {
-                solver.delete();
-            }
+            LOGGER.fine(
+                    "GLOP: retrying without presolve after ABNORMAL");
+
+            return solveAttempt(model, true).solution;
 
         } catch (LinkageError ex) {
             throw new IllegalStateException(
@@ -74,7 +72,46 @@ public final class GlopSolver implements LPSolverAdapter {
         }
     }
 
-    private static LPSolution optimize(
+    private static AttemptResult solveAttempt(
+            AbstractLPModel model, boolean disablePresolve) {
+
+        MPSolver solver = MPSolver.createSolver("GLOP");
+
+        if (solver == null) {
+            throw new IllegalStateException(
+                    "Could not initialize the GLOP backend.");
+        }
+
+        try {
+            if (disablePresolve
+                    && !solver.setSolverSpecificParametersAsString(
+                            "use_preprocessing: false")) {
+
+                throw new IllegalStateException(
+                        "Could not disable GLOP presolve.");
+            }
+
+            return optimize(model, solver);
+
+        } finally {
+            solver.delete();
+        }
+    }
+
+    private static final class AttemptResult {
+
+        private final LPSolution solution;
+        private final boolean abnormal;
+
+        private AttemptResult(
+                LPSolution solution, boolean abnormal) {
+
+            this.solution = solution;
+            this.abnormal = abnormal;
+        }
+    }
+
+    private static AttemptResult optimize(
             AbstractLPModel model, MPSolver solver) {
 
         final List<Variable> variables = model.getVariables();
@@ -131,7 +168,8 @@ public final class GlopSolver implements LPSolverAdapter {
                     if (variable.getLowerBound() > 0.0d
                             || variable.getUpperBound() < 0.0d) {
 
-                        return GlopResult.failed(model);
+                        return new AttemptResult(
+                                GlopResult.failed(model), false);
                     }
 
                     MPConstraint zero = solver.makeConstraint(
@@ -226,7 +264,10 @@ public final class GlopSolver implements LPSolverAdapter {
             LOGGER.fine(() -> MessageFormat.format(
                     "GLOP stopped with status {0}", status));
 
-            return GlopResult.failed(model);
+            return new AttemptResult(
+                    GlopResult.failed(model),
+                    status == MPSolver.ResultStatus.ABNORMAL
+            );
         }
 
         // Extract the native solution.
@@ -236,10 +277,13 @@ public final class GlopSolver implements LPSolverAdapter {
             point[i] = columns[i].solutionValue();
         }
 
-        return GlopResult.validate(
-                model,
-                point,
-                objective.value() * divisor
+        return new AttemptResult(
+                GlopResult.validate(
+                        model,
+                        point,
+                        objective.value() * divisor
+                ),
+                false
         );
     }
 
