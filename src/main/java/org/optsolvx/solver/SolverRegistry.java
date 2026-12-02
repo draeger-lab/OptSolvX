@@ -15,6 +15,7 @@ public final class SolverRegistry {
         register("commons-math", CommonsMathSolver::new);
         register("ojalgo", OjAlgoSolver::new);
         register("gurobi", SolverRegistry::createGurobi);
+        register("glop", SolverRegistry::createGlop);
 
         // Example aliases
         registerAlias("commonsmath", "commons-math");
@@ -45,6 +46,38 @@ public final class SolverRegistry {
         } catch (ReflectiveOperationException | LinkageError ex) {
             throw new IllegalStateException(
                     "Cannot load the Gurobi backend. Check the runtime dependencies.",
+                    ex
+            );
+        }
+    }
+
+    // Load the optional GLOP backend only when selected.
+    private static LPSolverAdapter createGlop() {
+
+        try {
+            Class.forName(
+                    "com.google.ortools.linearsolver.MPSolver",
+                    false,
+                    SolverRegistry.class.getClassLoader()
+            );
+
+            return Class.forName(
+                            "org.optsolvx.backend.glop.GlopSolver"
+                    ).asSubclass(LPSolverAdapter.class)
+                    .getDeclaredConstructor()
+                    .newInstance();
+
+        } catch (ClassNotFoundException ex) {
+            throw new IllegalStateException(
+                    "GLOP requires com.google.ortools:ortools-java "
+                            + "on the runtime classpath.",
+                    ex
+            );
+
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            throw new IllegalStateException(
+                    "Cannot load the GLOP backend. "
+                            + "Check the runtime dependencies.",
                     ex
             );
         }

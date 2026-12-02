@@ -15,7 +15,7 @@ OptSolvX is intended for applications in mathematics, research, and systems biol
 
 - Solver-agnostic LP core: `AbstractLPModel`, `Variable`, `Constraint`, `OptimizationDirection`, `LPSolution`
 - Unified solver adapter interface: `LPSolverAdapter`
-- Pluggable backends: `CommonsMathSolver`, `OjAlgoSolver`, `GurobiSolver` (GLPK, CBC, SCIP, CPLEX, GLOP planned)
+- Pluggable backends: `CommonsMathSolver`, `OjAlgoSolver`, `GurobiSolver`, `GlopSolver` (GLPK, CBC, SCIP, CPLEX planned)
 - Test-driven development with JUnit 5
 - Clean logging & validation (build checks, bounds, relations)
 - Easy to extend with custom backends; demo included
@@ -24,8 +24,9 @@ OptSolvX is intended for applications in mathematics, research, and systems biol
 ----------------------------
 
 - LP modeling & solving: maximize/minimize, EQ/LEQ/GEQ constraints, variable bounds, build() workflow
-- Backends: Commons Math, ojAlgo and Gurobi adapters available (`CommonsMathSolver`, `OjAlgoSolver`, `GurobiSolver`)
+- Backends: Commons Math, ojAlgo, Gurobi and Google GLOP adapters available (`CommonsMathSolver`, `OjAlgoSolver`, `GurobiSolver`, `GlopSolver`)
 - Gurobi is an optional backend requiring a valid Gurobi license
+- Google GLOP is an optional open-source backend provided by OR-Tools
 - Builds: Java 22 by default; optional Java 8 bytecode via compat8 profile (classifier jdk8)
 
 ► Installation
@@ -70,7 +71,7 @@ Optional: use the `compat8` profile to produce a Java 8 bytecode JAR for downstr
 ----------------------------
 
 OptSolvX supports Gurobi as an optional LP solver backend alongside
-Commons Math and ojAlgo.
+Commons Math, ojAlgo and Google GLOP.
 
 The integration uses Gurobi Optimizer 13.0.3 through the official
 Java Maven dependency.
@@ -125,6 +126,68 @@ Further information about Gurobi and academic licensing:
 https://www.gurobi.com/
 
 
+► Google GLOP Backend (Optional)
+----------------------------
+
+OptSolvX supports Google GLOP through the official OR-Tools
+Java Maven dependency (version 9.14.6206).
+
+**Requirements:**
+
+- A supported operating system and architecture
+- OR-Tools and its native runtime dependencies on the classpath
+- No commercial solver license required
+
+GLOP loads its native libraries on first use.
+Commons Math remains the default backend.
+
+Run the demo with GLOP:
+
+```bash
+mvn compile exec:java -Dexec.args=glop
+```
+
+Select GLOP programmatically:
+
+```java
+LPSolverAdapter solver = OptSolvXConfig.resolve(model, "glop");
+LPSolution solution = solver.solve(model);
+```
+
+Downstream Maven projects must explicitly declare the
+OR-Tools dependency to use this backend:
+
+```xml
+<dependency>
+    <groupId>com.google.ortools</groupId>
+    <artifactId>ortools-java</artifactId>
+    <version>9.14.6206</version>
+</dependency>
+```
+
+**Numerical handling:**
+
+- Normalization of uniformly small objective coefficients
+- Normalization of uniformly small constraint rows
+- Zero-value derivation for sign-definite homogeneous equalities
+- Independent validation of variable bounds, constraints and objective values
+- Adaptive retry without presolve after an ABNORMAL solver status
+
+The retry uses a fresh GLOP solver instance and preserves the
+original LP model and validation tolerances. Only optimal,
+validated solutions are accepted. No automatic fallback to
+another solver is performed.
+
+**Runtime considerations:**
+
+The first invocation may incur a noticeable native library
+loading overhead, particularly on macOS. Subsequent solves
+within the same JVM reuse the loaded native libraries.
+
+Further information:
+https://developers.google.com/optimization/
+
+
 ► Testing
 ----------------------------
 
@@ -138,7 +201,7 @@ Run the standard test suite without requiring a Gurobi license:
 mvn test
 ```
 
-Gurobi optimization tests are disabled by default.
+Gurobi and GLOP optimization tests are disabled by default.
 
 Run the Gurobi-specific tests with a valid license:
 
@@ -146,10 +209,16 @@ Run the Gurobi-specific tests with a valid license:
 mvn test -Doptsolvx.test.gurobi=true -Dtest=GurobiSolverTest
 ```
 
-Run the complete test suite, including Gurobi:
+Run the GLOP-specific tests:
 
 ```bash
-mvn clean verify -Doptsolvx.test.gurobi=true
+mvn test -Doptsolvx.test.glop=true -Dtest=GlopSolverTest
+```
+
+Run the complete test suite, including Gurobi and GLOP:
+
+```bash
+mvn clean verify -Doptsolvx.test.gurobi=true -Doptsolvx.test.glop=true
 ```
 
 ► Quick Demo
@@ -200,3 +269,28 @@ model.setDebug(true); // call before model.build()
 ----------------------------
 
 Contributions and feedback are welcome! Please open issues or pull requests on this Repository.
+
+### Optional GLOP retry regression test
+
+The adaptive GLOP implementation can be tested against an
+externally supplied LP fixture derived from the BiGG Models
+v1.6 iAF987 metabolic model.
+
+The regression test verifies that GLOP recovers from an
+`ABNORMAL` result by retrying without presolve and returns
+the expected objective value within an absolute tolerance
+of `1e-6`.
+
+```bash
+mvn -Doptsolvx.test.glop=true \
+    -Doptsolvx.test.glop.retry.fixture=/path/to/iAF987.lpbin \
+    -Dtest=GlopRetryRegressionTest test
+```
+
+The fixture contains only the translated LP variables,
+bounds, constraints, objective coefficients, and optimization
+direction in the `OPTSOLVX-LP-1` binary format.
+
+The fixture is not distributed with OptSolvX. The test is
+disabled unless explicitly enabled with a fixture path,
+since numerical solver behaviour may depend on the platform.
