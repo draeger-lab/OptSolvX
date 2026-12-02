@@ -15,7 +15,7 @@ OptSolvX is intended for applications in mathematics, research, and systems biol
 
 - Solver-agnostic LP core: `AbstractLPModel`, `Variable`, `Constraint`, `OptimizationDirection`, `LPSolution`
 - Unified solver adapter interface: `LPSolverAdapter`
-- Pluggable backends: `CommonsMathSolver`, `OjAlgoSolver` (GLPK, CBC, SCIP, CPLEX, Gurobi planned)
+- Pluggable backends: `CommonsMathSolver`, `OjAlgoSolver`, `GurobiSolver` (GLPK, CBC, SCIP, CPLEX, GLOP planned)
 - Test-driven development with JUnit 5
 - Clean logging & validation (build checks, bounds, relations)
 - Easy to extend with custom backends; demo included
@@ -24,7 +24,8 @@ OptSolvX is intended for applications in mathematics, research, and systems biol
 ----------------------------
 
 - LP modeling & solving: maximize/minimize, EQ/LEQ/GEQ constraints, variable bounds, build() workflow
-- Backends: Commons Math and ojAlgo adapters ready (`CommonsMathSolver`, `OjAlgoSolver`)
+- Backends: Commons Math, ojAlgo and Gurobi adapters available (`CommonsMathSolver`, `OjAlgoSolver`, `GurobiSolver`)
+- Gurobi is an optional backend requiring a valid Gurobi license
 - Builds: Java 22 by default; optional Java 8 bytecode via compat8 profile (classifier jdk8)
 
 ► Installation
@@ -65,6 +66,64 @@ The build enforces this via the Maven Enforcer plugin.
 If a different JDK is active, the build will fail early with a clear message.  
 Optional: use the `compat8` profile to produce a Java 8 bytecode JAR for downstream projects.
 
+► Gurobi Backend (Optional)
+----------------------------
+
+OptSolvX supports Gurobi as an optional LP solver backend alongside
+Commons Math and ojAlgo.
+
+The integration uses Gurobi Optimizer 13.0.3 through the official
+Java Maven dependency.
+
+**Requirements:**
+
+- A valid Gurobi license (academic or commercial, as applicable)
+- A supported operating system and architecture
+- The Gurobi Java dependency on the runtime classpath
+
+Gurobi is initialized only when explicitly selected and used to solve
+an LP. Commons Math remains the default backend.
+
+Run the demo with Gurobi:
+
+```bash
+mvn compile exec:java -Dexec.args=gurobi
+```
+
+Select Gurobi programmatically:
+
+```java
+LPSolverAdapter solver = OptSolvXConfig.resolve(model, "gurobi");
+LPSolution solution = solver.solve(model);
+```
+
+Downstream Maven projects using OptSolvX must explicitly declare
+the Gurobi dependency if they want to use this backend:
+
+```xml
+<dependency>
+    <groupId>com.gurobi</groupId>
+    <artifactId>gurobi</artifactId>
+    <version>13.0.3</version>
+</dependency>
+```
+
+**Numerical handling:**
+
+- Normalization of uniformly small objective coefficients
+- Normalization of uniformly small constraint rows
+- Zero-flux derivation for sign-definite homogeneous equalities
+- Independent validation of variable bounds, constraints and objective values
+- Explicit rejection of constraint coefficients below Gurobi's supported
+  threshold when they cannot be safely transformed by the adapter
+
+Missing dependencies, licensing errors and unsupported coefficient
+ranges are reported explicitly. No automatic fallback to another
+solver is performed.
+
+Further information about Gurobi and academic licensing:
+https://www.gurobi.com/
+
 
 ► Testing
 ----------------------------
@@ -73,10 +132,24 @@ All mathematical LP tests are found in `src/test/java/org/optsolvx/tests/lp`.
 
 Biological and advanced tests (e.g., with SBML) will be added in the future under `src/test/java/org/optsolvx/bio`.
 
-Run all tests with:
+Run the standard test suite without requiring a Gurobi license:
 
 ```bash
 mvn test
+```
+
+Gurobi optimization tests are disabled by default.
+
+Run the Gurobi-specific tests with a valid license:
+
+```bash
+mvn test -Doptsolvx.test.gurobi=true -Dtest=GurobiSolverTest
+```
+
+Run the complete test suite, including Gurobi:
+
+```bash
+mvn clean verify -Doptsolvx.test.gurobi=true
 ```
 
 ► Quick Demo
@@ -95,10 +168,12 @@ mvn -q exec:java
 ```
 
 By default, the solver is chosen via `OptSolvXConfig` using:
+
 - CLI override (first argument)
 - Per-model preference (`model.setPreferredSolver(...)`)
+- Java system property (`optsolvx.solver`)
+- Environment variable (`OPTSOLVX_SOLVER`)
 - User config (`~/.optsolvx/config.properties`)
-- Environment variable `OPTSOLVX_SOLVER`
 - Built-in default (`commons-math`)
 
 You can explicitly select a backend like this:
