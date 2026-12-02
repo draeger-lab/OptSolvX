@@ -269,3 +269,29 @@ model.setDebug(true); // call before model.build()
 ----------------------------
 
 Contributions and feedback are welcome! Please open issues or pull requests on this Repository.
+
+### Optional GLOP retry regression test
+
+The adaptive GLOP implementation can be tested against an
+externally supplied LP fixture derived from the BiGG Models
+v1.6 iAF987 metabolic model.
+
+The regression test verifies that GLOP recovers from an
+`ABNORMAL` result by retrying without presolve and returns
+the expected objective value within an absolute tolerance
+of `1e-6`.
+
+```bash
+mvn -Doptsolvx.test.glop=true \
+    -Doptsolvx.test.glop.retry.fixture=/path/to/iAF987.lpbin \
+    -Dtest=GlopRetryRegressionTest test
+```
+
+The fixture contains only the translated LP variables,
+bounds, constraints, objective coefficients, and optimization
+direction in the `OPTSOLVX-LP-1` binary format.
+
+The fixture is not distributed with OptSolvX. The test is
+disabled unless explicitly enabled with a fixture path,
+since numerical solver behaviour may depend on the platform.
+
