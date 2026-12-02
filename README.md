@@ -294,4 +294,3 @@ direction in the `OPTSOLVX-LP-1` binary format.
 The fixture is not distributed with OptSolvX. The test is
 disabled unless explicitly enabled with a fixture path,
 since numerical solver behaviour may depend on the platform.
-
