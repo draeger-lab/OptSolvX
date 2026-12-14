@@ -1,4 +1,3 @@
-
 package org.optsolvx.tests.lp.ojalgo;
 
 import org.junit.jupiter.api.Test;
@@ -96,6 +95,20 @@ public class OjAlgoSolverTest extends BaseLPSolverTest {
         assertFalse(solution.isFeasible());
         assertTrue(Double.isNaN(solution.getObjectiveValue()));
         assertEquals(0.0d, solution.getVariableValues().get("x"), TOLERANCE);
+    }
+
+    @Test
+    void testUnboundedObjectiveReturnsFailedSolution() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, Double.POSITIVE_INFINITY);
+        model.setObjective(Map.of("x", 1.0d), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution solution = getSolver().solve(model);
+
+        assertFalse(solution.isFeasible());
+        assertTrue(Double.isNaN(solution.getObjectiveValue()));
+        assertEquals(Map.of("x", 0.0d), solution.getVariableValues());
     }
 
     @Test

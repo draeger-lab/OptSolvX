@@ -1,4 +1,3 @@
-
 package org.optsolvx.backend.ojalgo;
 
 import org.ojalgo.optimisation.Expression;
@@ -15,12 +14,12 @@ import java.text.MessageFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * ojAlgo backend with independent solution validation
- * and fallback between internal LP solvers.
+ * Solve once with the default ojAlgo LP solver and check the original LP.
  */
 public final class OjAlgoSolver implements LPSolverAdapter {
 
@@ -28,6 +27,16 @@ public final class OjAlgoSolver implements LPSolverAdapter {
             Logger.getLogger(OjAlgoSolver.class.getName());
 
     private static final double VALIDATION_TOLERANCE = 1e-6d;
+
+    private final Function<ExpressionsBasedModel, Optimisation.Result> minimise;
+
+    public OjAlgoSolver() {
+        this(ExpressionsBasedModel::minimise);
+    }
+
+    OjAlgoSolver(Function<ExpressionsBasedModel, Optimisation.Result> minimise) {
+        this.minimise = minimise;
+    }
 
     @Override
     public LPSolution solve(AbstractLPModel model) {
@@ -39,31 +48,10 @@ public final class OjAlgoSolver implements LPSolverAdapter {
             throw new IllegalStateException("Model must be built before solving.");
         }
 
-        // Try the newer LP solver first.
-        LPSolution solution = solveAttempt(model, false);
-
-        if (solution.isFeasible()) {
-            return solution;
-        }
-
-        LOGGER.fine("Retrying with the legacy ojAlgo LP solver.");
-
-        // Rebuild the model for the legacy solver.
-        return solveAttempt(model, true);
-    }
-
-    private LPSolution solveAttempt(
-            AbstractLPModel model, boolean legacy) {
-
+        final ExpressionsBasedModel ebm = new ExpressionsBasedModel();
         try {
             final List<Variable> vars = model.getVariables();
             final int n = vars.size();
-
-            final ExpressionsBasedModel ebm =
-                    new ExpressionsBasedModel();
-
-            // In ojAlgo 55.0.0, experimental=true selects the legacy solver.
-            ebm.options.experimental = legacy;
 
             final Map<String, org.ojalgo.optimisation.Variable> oj =
                     new LinkedHashMap<>(n);
@@ -128,11 +116,13 @@ public final class OjAlgoSolver implements LPSolverAdapter {
 
             obj.weight(maximise ? -1.0d : 1.0d);
 
-            final Optimisation.Result result = ebm.minimise();
+            final Optimisation.Result result = minimise.apply(ebm);
+            if (result == null) {
+                return failedSolution(model);
+            }
 
             LOGGER.fine(MessageFormat.format(
-                    "ojAlgo: legacy={0}, state={1}",
-                    legacy, result.getState()
+                    "ojAlgo: state={0}", result.getState()
             ));
 
             // A feasible result alone does not establish optimality.
@@ -155,11 +145,7 @@ public final class OjAlgoSolver implements LPSolverAdapter {
             }
 
             if (!validateSolution(model, values)) {
-                LOGGER.fine(MessageFormat.format(
-                        "Rejected invalid ojAlgo solution (legacy={0}).",
-                        legacy
-                ));
-
+                LOGGER.fine("Rejected invalid ojAlgo solution.");
                 return failedSolution(model);
             }
 
@@ -182,11 +168,13 @@ public final class OjAlgoSolver implements LPSolverAdapter {
         } catch (RuntimeException ex) {
             LOGGER.log(
                     Level.FINE,
-                    "ojAlgo solver attempt failed.",
+                    "ojAlgo solver failed.",
                     ex
             );
 
             return failedSolution(model);
+        } finally {
+            ebm.dispose();
         }
     }
 
