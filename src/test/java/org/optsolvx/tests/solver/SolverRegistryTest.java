@@ -143,6 +143,15 @@ class SolverRegistryTest {
     }
 
     @Test
+    void resolvesNormalizedGlopNameWithoutChangingTheDefault() {
+        assertTrue(SolverRegistry.has(" GLoP "));
+        assertInstanceOf(GlopSolver.class, SolverRegistry.create(" GLoP "));
+        assertFalse(SolverRegistry.has("glop-unknown"));
+        assertThrows(IllegalArgumentException.class, () -> SolverRegistry.create("glop-unknown"));
+        assertInstanceOf(CommonsMathSolver.class, SolverRegistry.create("cm"));
+    }
+
+    @Test
     void createsGlopSolver() {
         assertInstanceOf(
                 GlopSolver.class,

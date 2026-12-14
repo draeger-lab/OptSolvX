@@ -189,4 +189,28 @@ class GlopResultTest {
                     .compareTo(new BigDecimal(smaller)));
         }
     }
+
+    @Test
+    void matchesGurobiForCommonNumericalChecks() throws Exception {
+        Method gurobi = Class.forName("org.optsolvx.backend.gurobi.GurobiResult")
+                .getDeclaredMethod("validate", AbstractLPModel.class, double[].class, double.class);
+        gurobi.setAccessible(true);
+        for (Relation relation : Relation.values()) {
+            AbstractLPModel m = model("x", "y", "z");
+            m.addConstraint("row", Map.of("x", 1e16d, "y", 1.0d, "z", -1e16d), relation, 0.0d);
+            m.setObjective(Map.of("x", 1e11d), OptimizationDirection.MINIMIZE);
+            m.build();
+            double adjacent = Math.nextUp(1e11d);
+            for (double y : new double[]{-Math.nextUp(TOL), -TOL, TOL, Math.nextUp(TOL)}) {
+                double[] point = {1.0d, y, 1.0d};
+                for (double reported : new double[]{1e11d, adjacent, Math.nextUp(adjacent)}) {
+                    LPSolution expected = (LPSolution) gurobi.invoke(null, m, point, reported);
+                    LPSolution result = validate(m, reported, point);
+                    assertEquals(expected.isFeasible(), result.isFeasible());
+                    assertEquals(expected.getObjectiveValue(), result.getObjectiveValue());
+                    assertEquals(expected.getVariableValues(), result.getVariableValues());
+                }
+            }
+        }
+    }
 }

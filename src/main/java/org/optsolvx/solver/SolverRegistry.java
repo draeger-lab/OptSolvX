@@ -12,7 +12,6 @@ public final class SolverRegistry {
 
     static final String DEFAULT_NAME = "commons-math";
 
-
     static {
         registerBuiltIn(DEFAULT_NAME, CommonsMathSolver::new, "commonsmath", "cm");
         registerBuiltIn("ojalgo", OjAlgoSolver::new, "oj");
