@@ -307,8 +307,14 @@ public final class GlopSolver implements LPSolverAdapter {
                     Math.abs(finiteCoefficient(value)));
         }
 
-        return largest > 0.0d && largest < 1.0d
-                ? largest : 1.0d;
+        if (largest == 0.0d || largest >= 1.0d) {
+            return 1.0d;
+        }
+        // A common power of two preserves all bits, including subnormal inputs.
+        int exponent = largest < Double.MIN_NORMAL
+                ? Math.getExponent(Math.scalb(largest, 54)) - 54
+                : Math.getExponent(largest);
+        return Math.scalb(1.0d, exponent);
     }
 
     /**

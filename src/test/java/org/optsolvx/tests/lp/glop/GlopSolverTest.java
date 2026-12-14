@@ -258,4 +258,20 @@ class GlopSolverTest extends BaseLPSolverTest {
                 1e-6d
         );
     }
+
+    @Test
+    void largeFixedObjectiveSurvivesRescaling() {
+        for (double sign : new double[]{1.0d, -1.0d}) {
+            AbstractLPModel model = new AbstractLPModel();
+            model.addVariable("x", 1e12d, 1e12d);
+            model.addVariable("y", 0.0d, 0.0d);
+            model.setObjective(Map.of("x", sign * 0.1d, "y", sign * 0.3d),
+                    OptimizationDirection.MAXIMIZE);
+            model.build();
+
+            LPSolution result = getSolver().solve(model);
+            assertTrue(result.isFeasible());
+            assertEquals(sign * 1e11d, result.getObjectiveValue());
+        }
+    }
 }

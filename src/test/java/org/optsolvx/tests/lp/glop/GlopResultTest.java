@@ -161,4 +161,32 @@ class GlopResultTest {
         rejected(validate(m, Double.MAX_VALUE, 2.0d, 0.0d));
         assertEquals(0.0d, validate(m, 0.0d, 2.0d, 2.0d).getObjectiveValue());
     }
+
+    @Test
+    void checksReportedObjectiveButReturnsRecomputedValue() throws Exception {
+        for (double sign : new double[]{1.0d, -1.0d}) {
+            AbstractLPModel m = model("x", "y");
+            m.setObjective(Map.of("x", sign * 0.1d, "y", sign * 0.3d), OptimizationDirection.MAXIMIZE);
+            double expected = new BigDecimal(sign * 0.1d).multiply(new BigDecimal(1e12d)).doubleValue();
+            double reported = sign * (0.1d / 0.3d) * 1e12d * 0.3d;
+            assertTrue(Math.abs(reported - expected) > TOL);
+            assertEquals(expected, validate(m, reported, 1e12d, 0.0d).getObjectiveValue());
+            rejected(validate(m, Math.nextAfter(reported, sign * Double.MAX_VALUE), 1e12d, 0.0d));
+        }
+    }
+
+    @Test
+    void scalingPreservesEveryBit() throws Exception {
+        Method divisor = Class.forName("org.optsolvx.backend.glop.GlopSolver")
+                .getDeclaredMethod("constraintDivisor", Constraint.class);
+        divisor.setAccessible(true);
+        for (double largest : new double[]{0.45d, 0.1d, Double.MIN_NORMAL, 3.0d * Double.MIN_VALUE}) {
+            double smaller = largest / 3.0d;
+            Constraint row = model("x").addConstraint("row", Map.of("x", smaller), Relation.EQ, largest);
+            double scale = (double) divisor.invoke(null, row);
+            assertTrue(largest / scale >= 1.0d && largest / scale < 2.0d);
+            assertEquals(0, new BigDecimal(smaller / scale).multiply(new BigDecimal(scale))
+                    .compareTo(new BigDecimal(smaller)));
+        }
+    }
 }

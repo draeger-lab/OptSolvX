@@ -180,10 +180,13 @@ OR-Tools dependency to use this backend:
 
 **Numerical handling:**
 
-- Normalization of uniformly small objective coefficients
-- Normalization of uniformly small constraint rows
+- Power-of-two scaling for uniformly small objectives and constraint rows
 - Zero-value derivation for sign-definite homogeneous equalities
-- Independent validation of variable bounds, constraints and objective values
+- Exact products and residuals of the stored binary inputs, with an inclusive
+  absolute feasibility tolerance of `1e-6` in original LP units
+- Independent objective recomputation with one final rounding. Only the
+  internal comparison with GLOP also accepts an adjacent finite double.
+  The returned objective is always the independently recomputed value.
 - Adaptive retry without presolve after an ABNORMAL solver status
 
 The retry uses a fresh GLOP solver instance and preserves the

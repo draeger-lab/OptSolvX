@@ -49,10 +49,17 @@ final class GlopResult {
 
         BigDecimal exact = dot(model.getObjectiveCoefficients(), values);
         double objective = exact == null ? Double.NaN : exact.doubleValue();
-        if (!Double.isFinite(objective) || Math.abs(objective - reportedObjective) > TOLERANCE) {
+        if (!Double.isFinite(objective) || !consistentObjective(objective, reportedObjective)) {
             return failed(model);
         }
         return new LPSolution(values, objective, true);
+    }
+
+    // Restrict the extra rounding allowance to the native objective.
+    private static boolean consistentObjective(double objective, double reported) {
+        return Math.abs(objective - reported) <= TOLERANCE
+                || reported == Math.nextDown(objective)
+                || reported == Math.nextUp(objective);
     }
 
     private static boolean withinBounds(Variable variable, double x) {
