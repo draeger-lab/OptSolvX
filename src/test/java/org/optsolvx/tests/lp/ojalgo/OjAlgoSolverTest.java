@@ -1,6 +1,8 @@
 package org.optsolvx.tests.lp.ojalgo;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.optsolvx.backend.ojalgo.OjAlgoSolver;
 import org.optsolvx.model.AbstractLPModel;
 import org.optsolvx.model.Constraint;
@@ -10,6 +12,8 @@ import org.optsolvx.solver.LPSolverAdapter;
 import org.optsolvx.tests.lp.BaseLPSolverTest;
 
 import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -188,6 +192,127 @@ public class OjAlgoSolverTest extends BaseLPSolverTest {
 
         assertFalse(validate(model, Map.of("x", 2.0d)));
         assertFalse(validate(model, Map.of()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Constraint.Relation.class)
+    void validatesCancellationInEveryTermOrder(Constraint.Relation relation)
+            throws ReflectiveOperationException {
+
+        Map<String, Double> coefficients = Map.of("x", 1e16d, "y", 1.0d, "z", -1e16d);
+        Map<String, Double> values = Map.of("x", 1.0d, "y", 1.0d, "z", 1.0d);
+        for (String order : List.of("xyz", "xzy", "yxz", "yzx", "zxy", "zyx")) {
+            Map<String, Double> row = new LinkedHashMap<>();
+            for (String name : order.split("")) {
+                row.put(name, coefficients.get(name));
+            }
+
+            // The exact left-hand side is 1 in every permutation.
+            assertTrue(validate(rowModel(row, relation, 1.0d), values), order);
+            assertEquals(relation == Constraint.Relation.GEQ,
+                    validate(rowModel(row, relation, 0.0d), values), order);
+            assertEquals(relation == Constraint.Relation.LEQ,
+                    validate(rowModel(row, relation, 2.0d), values), order);
+        }
+    }
+
+    @Test
+    void validatesProductsBeforeRounding() throws ReflectiveOperationException {
+        // (10^8 + 1)^2 - (10^16 + 2 * 10^8) = 1.
+        Map<String, Double> row = Map.of("x", 100000001.0d, "y", -10000000200000000.0d);
+        Map<String, Double> values = Map.of("x", 100000001.0d, "y", 1.0d);
+        assertFalse(validate(rowModel(row, Constraint.Relation.EQ, 0.0d), values));
+        assertTrue(validate(rowModel(row, Constraint.Relation.EQ, 1.0d), values));
+
+        // The stored binary value of 0.1 is slightly larger than 1/10.
+        assertFalse(validate(rowModel(Map.of("x", 1e16d), Constraint.Relation.LEQ, 1e15d),
+                Map.of("x", 0.1d)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Constraint.Relation.class)
+    void comparesExactResidualsAtTheInclusiveTolerance(Constraint.Relation relation)
+            throws ReflectiveOperationException {
+
+        AbstractLPModel model = rowModel(
+                Map.of("x", 1.0d, "y", 1.0d), relation, 1e16d);
+        for (double delta : new double[]{Math.nextDown(TOLERANCE), TOLERANCE,
+                Math.nextUp(TOLERANCE)}) {
+            boolean within = delta <= TOLERANCE;
+            assertEquals(within || relation == Constraint.Relation.GEQ,
+                    validate(model, Map.of("x", 1e16d, "y", delta)));
+            assertEquals(within || relation == Constraint.Relation.LEQ,
+                    validate(model, Map.of("x", 1e16d, "y", -delta)));
+        }
+    }
+
+    @Test
+    void checksInclusiveBoundTolerance() throws ReflectiveOperationException {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, 0.0d);
+        model.build();
+        for (double sign : new double[]{-1.0d, 1.0d}) {
+            assertTrue(validate(model, Map.of("x", sign * TOLERANCE)));
+            assertFalse(validate(model, Map.of("x", sign * Math.nextUp(TOLERANCE))));
+        }
+    }
+
+    @Test
+    void rejectsNonFiniteRowData() throws ReflectiveOperationException {
+        for (double invalid : new double[]{Double.NaN, Double.POSITIVE_INFINITY,
+                Double.NEGATIVE_INFINITY}) {
+            assertFalse(validate(rowModel(Map.of("x", invalid), Constraint.Relation.EQ, 0.0d),
+                    Map.of("x", 0.0d)));
+            assertFalse(validate(rowModel(Map.of("x", 1.0d), Constraint.Relation.LEQ, invalid),
+                    Map.of("x", 0.0d)));
+        }
+    }
+
+    @Test
+    void recomputesObjectiveWithoutLosingSmallTermsOrRoundingProducts() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 1.0d, 1.0d);
+        model.addVariable("y", 1.0d, 1.0d);
+        model.addVariable("z", 1.0d, 1.0d);
+        model.addVariable("w", 100000001.0d, 100000001.0d);
+        model.setObjective(Map.of("x", 1e16d, "y", 1.0d, "z", -1e16d),
+                OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolverAdapter solver = getSolver();
+        LPSolution first = solver.solve(model);
+        assertTrue(first.isFeasible());
+        assertEquals(1.0d, first.getObjectiveValue());
+
+        model.setObjective(Map.of("w", 100000001.0d, "x", -10000000200000000.0d),
+                OptimizationDirection.MINIMIZE);
+        model.build();
+        LPSolution second = solver.solve(model);
+        assertTrue(second.isFeasible());
+        assertEquals(1.0d, second.getObjectiveValue());
+    }
+
+    @Test
+    void rejectsAnOverflowingObjective() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 2.0d, 2.0d);
+        model.setObjective(Map.of("x", Double.MAX_VALUE), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution solution = getSolver().solve(model);
+        assertFalse(solution.isFeasible());
+        assertTrue(Double.isNaN(solution.getObjectiveValue()));
+    }
+
+    private static AbstractLPModel rowModel(Map<String, Double> row,
+            Constraint.Relation relation, double rhs) {
+        AbstractLPModel model = new AbstractLPModel();
+        for (String name : row.keySet()) {
+            model.addVariable(name, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
+        }
+        model.addConstraint("row", row, relation, rhs);
+        model.build();
+        return model;
     }
 
     private AbstractLPModel createMixedConstraintModel(

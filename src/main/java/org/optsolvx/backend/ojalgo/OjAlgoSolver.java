@@ -10,6 +10,7 @@ import org.optsolvx.model.Variable;
 import org.optsolvx.solver.LPSolution;
 import org.optsolvx.solver.LPSolverAdapter;
 
+import java.math.BigDecimal;
 import java.text.MessageFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +27,8 @@ public final class OjAlgoSolver implements LPSolverAdapter {
     private static final Logger LOGGER =
             Logger.getLogger(OjAlgoSolver.class.getName());
 
-    private static final double VALIDATION_TOLERANCE = 1e-6d;
+    // Preserve the inclusive threshold used by the double-based API.
+    private static final BigDecimal VALIDATION_TOLERANCE = new BigDecimal(1e-6d);
 
     private final Function<ExpressionsBasedModel, Optimisation.Result> minimise;
 
@@ -149,16 +151,9 @@ public final class OjAlgoSolver implements LPSolverAdapter {
                 return failedSolution(model);
             }
 
-            // Recompute the original objective.
-            double objectiveValue = 0.0d;
-
-            for (Map.Entry<String, Double> term :
-                    model.getObjectiveCoefficients().entrySet()) {
-
-                objectiveValue +=
-                        term.getValue() * values.get(term.getKey());
-            }
-
+            // Round once, after evaluating the original (unweighted) objective.
+            BigDecimal objective = dotProduct(model.getObjectiveCoefficients(), values);
+            double objectiveValue = objective == null ? Double.NaN : objective.doubleValue();
             if (!Double.isFinite(objectiveValue)) {
                 return failedSolution(model);
             }
@@ -179,87 +174,78 @@ public final class OjAlgoSolver implements LPSolverAdapter {
     }
 
     /**
-     * Validate the solution against the original LP.
+     * Evaluate the stored binary operands exactly. Return null for missing or
+     * non-finite terms. Rounding even a single product can hide a violation.
      */
-    private boolean validateSolution(
-            AbstractLPModel model,
-            Map<String, Double> values) {
+    private static BigDecimal dotProduct(
+            Map<String, Double> coefficients, Map<String, Double> values) {
 
-        double maxBoundViolation = 0.0d;
-        double maxConstraintViolation = 0.0d;
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Map.Entry<String, Double> term : coefficients.entrySet()) {
+            Double a = term.getValue();
+            Double x = values.get(term.getKey());
+            if (a == null || x == null || !Double.isFinite(a) || !Double.isFinite(x)) {
+                return null;
+            }
+            if (a != 0.0d && x != 0.0d) {
+                sum = sum.add(new BigDecimal(a).multiply(new BigDecimal(x)));
+            }
+        }
+        return sum;
+    }
+
+    private static boolean validateSolution(
+            AbstractLPModel model, Map<String, Double> values) {
 
         for (Variable v : model.getVariables()) {
-            final Double x = values.get(v.getName());
-
+            Double x = values.get(v.getName());
+            double lower = v.getLowerBound();
+            double upper = v.getUpperBound();
             if (x == null || !Double.isFinite(x)
-                    || Double.isNaN(v.getLowerBound())
-                    || Double.isNaN(v.getUpperBound())) {
-
+                    || Double.isNaN(lower) || Double.isNaN(upper) || lower > upper
+                    || lower == Double.POSITIVE_INFINITY || upper == Double.NEGATIVE_INFINITY) {
                 return false;
             }
-
-            maxBoundViolation = Math.max(
-                    maxBoundViolation,
-                    v.getLowerBound() - x
-            );
-
-            maxBoundViolation = Math.max(
-                    maxBoundViolation,
-                    x - v.getUpperBound()
-            );
+            // Only pay for exact subtraction when outside a finite bound.
+            if (x < lower && new BigDecimal(lower).subtract(new BigDecimal(x))
+                    .compareTo(VALIDATION_TOLERANCE) > 0) {
+                return false;
+            }
+            if (x > upper && new BigDecimal(x).subtract(new BigDecimal(upper))
+                    .compareTo(VALIDATION_TOLERANCE) > 0) {
+                return false;
+            }
         }
 
         for (Constraint c : model.getConstraints()) {
-            double lhs = 0.0d;
-
-            for (Map.Entry<String, Double> term :
-                    c.getCoefficients().entrySet()) {
-
-                final Double x = values.get(term.getKey());
-
-                if (x == null) {
-                    return false;
-                }
-
-                lhs += term.getValue() * x;
-            }
-
-            if (!Double.isFinite(lhs)
-                    || !Double.isFinite(c.getRhs())) {
-
+            BigDecimal lhs = dotProduct(c.getCoefficients(), values);
+            if (lhs == null || !Double.isFinite(c.getRhs())) {
                 return false;
             }
 
-            final double violation;
-
+            BigDecimal residual = lhs.subtract(new BigDecimal(c.getRhs()));
+            final BigDecimal violation;
             switch (c.getRelation()) {
                 case EQ:
-                    violation = Math.abs(lhs - c.getRhs());
+                    violation = residual.abs();
                     break;
                 case LEQ:
-                    violation = lhs - c.getRhs();
+                    violation = residual;
                     break;
                 case GEQ:
-                    violation = c.getRhs() - lhs;
+                    violation = residual.negate();
                     break;
                 default:
-                    throw new IllegalArgumentException(
-                            "Unknown relation: " + c.getRelation());
+                    throw new IllegalArgumentException("Unknown relation: " + c.getRelation());
             }
 
-            maxConstraintViolation = Math.max(
-                    maxConstraintViolation,
-                    violation
-            );
+            if (violation.compareTo(VALIDATION_TOLERANCE) > 0) {
+                LOGGER.fine(() -> MessageFormat.format(
+                        "ojAlgo constraint {0} violated by {1}", c.getName(), violation.toString()));
+                return false;
+            }
         }
-
-        LOGGER.fine(MessageFormat.format(
-                "ojAlgo validation: boundViolation={0}, constraintViolation={1}",
-                maxBoundViolation, maxConstraintViolation
-        ));
-
-        return maxBoundViolation <= VALIDATION_TOLERANCE
-                && maxConstraintViolation <= VALIDATION_TOLERANCE;
+        return true;
     }
 
     private LPSolution failedSolution(AbstractLPModel model) {
