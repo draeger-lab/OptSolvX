@@ -29,6 +29,8 @@ public final class CommonsMathSolver implements LPSolverAdapter {
 
     private static final int MAX_ITERS = 50_000;
     private static final double TOL = 1e-6;
+    // Match the Phase 2 reduced-cost test in StabilizedSimplexSolver.
+    private static final double OPTIMALITY_TOLERANCE = 1e-6d;
 
     @Override
     public LPSolution solve(AbstractLPModel model) {
@@ -664,6 +666,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                 );
 
                 if (result == null
+                        || !Double.isFinite(result.getValue())
                         || result.getPoint() == null
                         || result.getPoint().length != m) {
                     return failedSolution(vars);
@@ -836,6 +839,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
      * Scales small objective coefficients without changing the optimum.
      */
     private static double[] normalizeObjective(double[] objective) {
+        double minimum = Double.POSITIVE_INFINITY;
         double maximum = 0.0d;
 
         for (double coefficient : objective) {
@@ -844,22 +848,38 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                         "Non-finite objective coefficient.");
             }
 
-            maximum = Math.max(maximum, Math.abs(coefficient));
+            if (coefficient != 0.0d) {
+                minimum = Math.min(minimum, Math.abs(coefficient));
+                maximum = Math.max(maximum, Math.abs(coefficient));
+            }
         }
 
-        // Preserve zero objectives and sufficiently scaled objectives.
-        if (maximum == 0.0d || maximum >= 1.0d) {
+        if (maximum == 0.0d) {
             return objective;
         }
 
-        final int exponent = binaryExponent(maximum);
+        // Keep the existing scaling for small objectives. Increase the
+        // common shift only as needed to clear the strict cost cutoff.
+        final int maxExponent = binaryExponent(maximum);
+        int shift = Math.max(0, -maxExponent);
+        if (Math.scalb(minimum, shift) <= OPTIMALITY_TOLERANCE) {
+            shift = binaryExponent(OPTIMALITY_TOLERANCE) - binaryExponent(minimum);
+            if (Math.scalb(minimum, shift) <= OPTIMALITY_TOLERANCE) {
+                shift++;
+            }
+        }
+
+        if (shift == 0) {
+            return objective;
+        }
+        if (maxExponent + shift > Double.MAX_EXPONENT) {
+            throw new IllegalStateException(
+                    "Objective range exceeds safe power-of-two scaling.");
+        }
 
         final double[] normalized = objective.clone();
-
-        // Scale by a positive power of two.
         for (int j = 0; j < normalized.length; j++) {
-            normalized[j] = Math.scalb(
-                    normalized[j], -exponent);
+            normalized[j] = Math.scalb(normalized[j], shift);
         }
 
         return normalized;

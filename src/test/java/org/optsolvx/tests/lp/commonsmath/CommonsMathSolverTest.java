@@ -492,6 +492,95 @@ public class CommonsMathSolverTest extends BaseLPSolverTest {
     }
 
     @Test
+    void testObjectiveAcrossColumnScales() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, 0.001d);
+        model.addVariable("y", 0.0d, 0.001d);
+        model.addVariable("z", 0.0d, 1024.0d);
+        model.setObjective(Map.of("x", 0.001d, "y", 0.001d, "z", 0.001d),
+                OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertAll(
+                () -> assertEquals(0.001d, sol.getVariableValues().get("x"), 1e-12d),
+                () -> assertEquals(0.001d, sol.getVariableValues().get("y"), 1e-12d),
+                () -> assertEquals(1024.0d, sol.getVariableValues().get("z"), TOL),
+                () -> assertEquals(1.024002d, sol.getObjectiveValue(), 1e-12d));
+    }
+
+    @Test
+    void testMixedCostsMinimization() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, 1.0d);
+        model.addVariable("y", 0.0d, 1.0d);
+        model.addVariable("z", 0.0d, 1.0d);
+        model.addConstraint("tradeoff", Map.of("x", 1.0d, "y", 1.0d),
+                Constraint.Relation.LEQ, 1.0d);
+        model.setObjective(Map.of("x", -1e-10d, "y", -6e-10d, "z", -2.0d),
+                OptimizationDirection.MINIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(0.0d, sol.getVariableValues().get("x"), TOL);
+        assertEquals(1.0d, sol.getVariableValues().get("y"), TOL);
+        assertEquals(1.0d, sol.getVariableValues().get("z"), TOL);
+        assertEquals(-2.0000000006d, sol.getObjectiveValue(), 1e-14d);
+    }
+
+    @Test
+    void testZeroObjective() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 2.0d, 3.0d);
+        model.setObjective(Map.of("x", 0.0d), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(0.0d, sol.getObjectiveValue());
+        assertTrue(sol.getVariableValues().get("x") >= 2.0d);
+        assertTrue(sol.getVariableValues().get("x") <= 3.0d);
+    }
+
+    @Test
+    void testSubnormalObjectiveRatio() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, 1.0d);
+        model.addVariable("y", 0.0d, 1.0d);
+        model.setObjective(Map.of("x", Double.MIN_VALUE, "y", -1e-300d),
+                OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(1.0d, sol.getVariableValues().get("x"), TOL);
+        assertEquals(0.0d, sol.getVariableValues().get("y"), TOL);
+        assertEquals(Double.MIN_VALUE, sol.getObjectiveValue());
+    }
+
+    @Test
+    void testObjectiveScalingLimits() {
+        // No common safe shift, column overflow, column underflow.
+        for (double[] data : new double[][]{
+                {Double.MIN_VALUE, 1.0d, 1.0d},
+                {Double.MAX_VALUE, 0.0d, 2.0d},
+                {Double.MIN_VALUE, 0.0d, 0.25d}}) {
+            AbstractLPModel model = new AbstractLPModel();
+            model.addVariable("x", 0.0d, data[2]);
+            model.addVariable("y", 0.0d, 1.0d);
+            model.setObjective(Map.of("x", data[0], "y", data[1]),
+                    OptimizationDirection.MAXIMIZE);
+            model.build();
+
+            LPSolution sol = getSolver().solve(model);
+            assertFalse(sol.isFeasible());
+            assertTrue(Double.isNaN(sol.getObjectiveValue()));
+        }
+    }
+
+    @Test
     void testRepeatedSolve() {
         LPSolverAdapter solver = getSolver();
 
