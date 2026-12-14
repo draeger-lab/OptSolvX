@@ -76,7 +76,7 @@ public final class OptSolvXConfig {
         }
 
         // 4) Fallback
-        return globalSolver = "commons-math";
+        return globalSolver = SolverRegistry.DEFAULT_NAME;
     }
 
     /**
@@ -92,7 +92,7 @@ public final class OptSolvXConfig {
         }
         String global = getGlobalSolver();
         if (SolverRegistry.has(global)) return SolverRegistry.create(global);
-        return SolverRegistry.create("commons-math");
+        return SolverRegistry.create(SolverRegistry.DEFAULT_NAME);
     }
 
     private OptSolvXConfig() {

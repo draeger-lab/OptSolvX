@@ -66,6 +66,16 @@ The build enforces this via the Maven Enforcer plugin.
 If a different JDK is active, the build will fail early with a clear message.  
 Optional: use the `compat8` profile to produce a Java 8 bytecode JAR for downstream projects.
 
+► Solver selection
+----------------------------
+
+Use `SolverRegistry.names()` to list registered names and aliases at runtime.
+The built-in names are `commons-math` (default, aliases `commonsmath` and `cm`),
+`ojalgo` (alias `oj`) and `gurobi`. Registration alone does not check dependencies
+or licenses. `SolverRegistry.create(String)` accepts case-insensitive names and
+ignores surrounding whitespace. Applications can register additional factories
+via `register`, including providers discovered with `ServiceLoader`.
+
 ► Gurobi Backend (Optional)
 ----------------------------
 
