@@ -1,6 +1,12 @@
 
 package org.optsolvx.tests.lp.commonsmath;
 
+import org.apache.commons.math3.linear.Array2DRowRealMatrix;
+import org.apache.commons.math3.optim.linear.LinearConstraint;
+import org.apache.commons.math3.optim.linear.LinearObjectiveFunction;
+import org.apache.commons.math3.optim.linear.Relationship;
+import org.apache.commons.math3.optim.linear.StabilizedSimplexSolver;
+import org.apache.commons.math3.optim.nonlinear.scalar.GoalType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -13,6 +19,8 @@ import org.optsolvx.solver.LPSolverAdapter;
 import org.optsolvx.tests.lp.BaseLPSolverTest;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -755,6 +763,101 @@ public class CommonsMathSolverTest extends BaseLPSolverTest {
         assertEquals(4.0d, sol.getVariableValues().get("x"), TOL);
         assertEquals(2.0d, sol.getVariableValues().get("y"), TOL);
         assertEquals(2.0d, sol.getObjectiveValue(), TOL);
+    }
+
+    @Test
+    void testDegenerateLeavingRows() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, Double.POSITIVE_INFINITY);
+        model.addVariable("y", 0.0d, 3.0d);
+        // Distinct increasing pivots in [1, 2) keep their order after scaling.
+        for (int i = 0; i < 128; i++) {
+            model.addConstraint("limit" + i, Map.of("x", 1.0d + i / 128.0d),
+                    Constraint.Relation.LEQ, 0.0d);
+        }
+        model.setObjective(Map.of("x", 2.0d, "y", 1.0d), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        double x = sol.getVariableValues().get("x");
+        assertEquals(0.0d, x, TOL);
+        assertEquals(3.0d, sol.getVariableValues().get("y"), TOL);
+        assertEquals(3.0d, sol.getObjectiveValue(), TOL);
+        for (Constraint row : model.getConstraints()) {
+            assertTrue(row.getCoefficients().get("x") * x <= row.getRhs() + TOL);
+        }
+    }
+
+    @Test
+    void testPivotScanAndTieBreaking() throws ReflectiveOperationException {
+        double[] entries = new double[128];
+        for (int i = 0; i < entries.length; i++) {
+            entries[i] = 1.0d + i / 128.0d;
+        }
+        entries[126] = entries[127];
+        assertPivot(entries, new double[entries.length], 127);
+    }
+
+    @Test
+    void testPivotGuardKeepsWeakerAlternative() throws ReflectiveOperationException {
+        // Row 3 is at the cutoff. It rules out step 0.1001 but permits 0.0995.
+        assertPivot(new double[]{1e-9d, 1.5e-9d, 1e-10d},
+                new double[]{0.0995d * 1e-9d, 0.1001d * 1.5e-9d, 0.0d}, 1);
+    }
+
+    @Test
+    void testPivotScanWithManyRejectedRows() throws ReflectiveOperationException {
+        double[] entries = new double[128];
+        double[] rhs = new double[entries.length];
+        for (int i = 0; i < entries.length - 1; i++) {
+            entries[i] = 1e-9d * (1.0d + i / 128.0d);
+            rhs[i] = entries[i] * (i == 0 ? 0.0995d : 0.1001d);
+        }
+        // Only the first candidate passes the last row's guard.
+        entries[127] = 1e-10d;
+        assertPivot(entries, rhs, 1);
+    }
+
+    // Inspect one pivot in the package-private Commons Math 3.6.1 tableau.
+    private static void assertPivot(double[] entries, double[] rhs, int expectedRow)
+            throws ReflectiveOperationException {
+        List<LinearConstraint> rows = new ArrayList<>();
+        for (int i = 0; i < entries.length; i++) {
+            rows.add(new LinearConstraint(new double[]{entries[i]}, Relationship.LEQ, rhs[i]));
+        }
+
+        Class<?> type = Class.forName("org.apache.commons.math3.optim.linear.SimplexTableau");
+        var constructor = type.getDeclaredConstructor(LinearObjectiveFunction.class,
+                Collection.class, GoalType.class, boolean.class, double.class, int.class);
+        constructor.setAccessible(true);
+        Object tableau = constructor.newInstance(new LinearObjectiveFunction(
+                new double[]{1.0d}, 0.0d), rows, GoalType.MAXIMIZE, true, TOL, 10);
+
+        var field = type.getDeclaredField("tableau");
+        field.setAccessible(true);
+        var original = (Array2DRowRealMatrix) field.get(tableau);
+        var counting = new Array2DRowRealMatrix(original.getDataRef(), false) {
+            int reads;
+
+            @Override
+            public double getEntry(int row, int column) {
+                if (row > 0 && column == 1) {
+                    reads++;
+                }
+                return super.getEntry(row, column);
+            }
+        };
+        field.set(tableau, counting);
+        Method iterate = StabilizedSimplexSolver.class.getDeclaredMethod("doIteration", type);
+        iterate.setAccessible(true);
+        iterate.invoke(new StabilizedSimplexSolver(), tableau);
+
+        Method basic = type.getDeclaredMethod("getBasicRow", int.class);
+        basic.setAccessible(true);
+        assertEquals(expectedRow, basic.invoke(tableau, 1));
+        // Count column accesses, independent of CPU speed and JIT warmup.
+        assertTrue(counting.reads <= 12 * entries.length, "Pivot column reads: " + counting.reads);
     }
 
     @Test

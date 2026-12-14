@@ -6,7 +6,9 @@ import org.apache.commons.math3.linear.RealVector;
 import org.apache.commons.math3.optim.PointValuePair;
 import org.apache.commons.math3.optim.nonlinear.scalar.GoalType;
 
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.TreeSet;
 
 public final class StabilizedSimplexSolver extends SimplexSolver {
 
@@ -1465,6 +1467,68 @@ public final class StabilizedSimplexSolver extends SimplexSolver {
     }
 
 
+    private static boolean passesGuard(
+            double entry, double step, double rhs, double tolerance) {
+        final double predicted = FusedArithmetic.fma(-entry, step, rhs);
+        return Double.isFinite(predicted) && predicted >= -tolerance;
+    }
+
+    // Only needed when the strongest Harris candidate fails its RHS guard.
+    private static int guardedAlternative(
+            SimplexTableau tableau, int column, int rejected,
+            double maximumStep, double feasibilityTolerance, double guardTolerance) {
+        final int first = tableau.getNumObjectiveFunctions();
+        final int height = tableau.getHeight();
+        final int rhsColumn = tableau.getRhsOffset();
+        final double[] steps = new double[height];
+        final TreeSet<Integer> rows = new TreeSet<>(
+                Comparator.<Integer>comparingDouble(i -> steps[i])
+                        .thenComparingInt(i -> i));
+
+        for (int i = first; i < height; i++) {
+            final double entry = tableau.getEntry(i, column);
+            if (i == rejected || entry <= PIVOT_CUTOFF) {
+                continue;
+            }
+            final double step = tableau.getEntry(i, rhsColumn) / entry;
+            if (Double.isFinite(step)
+                    && step >= -feasibilityTolerance && step <= maximumStep) {
+                steps[i] = step;
+                rows.add(i);
+            }
+        }
+
+        // For each guard row, finite predictions >= -tolerance form an
+        // interval in step order. Trim both ends, excluding the pivot itself.
+        for (int k = first; k < height && !rows.isEmpty(); k++) {
+            final double entry = tableau.getEntry(k, column);
+            final double rhs = tableau.getEntry(k, rhsColumn);
+            final boolean self = rows.remove(k);
+            while (!rows.isEmpty()
+                    && !passesGuard(entry, steps[rows.first()], rhs, guardTolerance)) {
+                rows.pollFirst();
+            }
+            while (!rows.isEmpty()
+                    && !passesGuard(entry, steps[rows.last()], rhs, guardTolerance)) {
+                rows.pollLast();
+            }
+            if (self) {
+                rows.add(k);
+            }
+        }
+
+        int best = -1;
+        double largest = 0.0d;
+        for (int i : rows) {
+            final double entry = tableau.getEntry(i, column);
+            if (entry > largest || (entry == largest && i < best)) {
+                largest = entry;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     private void stableIterationAttempt(SimplexTableau tableau) {
 
 
@@ -1644,7 +1708,7 @@ public final class StabilizedSimplexSolver extends SimplexSolver {
                 continue;
             }
 
-            // Second pass: prefer a stable admissible pivot.
+            // Find the strongest candidate first. Equal pivots keep the first row.
             int pivotRow = -1;
             double largestPivot = 0.0d;
 
@@ -1682,16 +1746,17 @@ public final class StabilizedSimplexSolver extends SimplexSolver {
                 }
 
 
-                // Check the predicted RHS of every row,
-                // including rows below the pivot cutoff.
-                boolean admissible = true;
+                largestPivot = entry;
+                pivotRow = i;
+            }
 
+            // Guard every other row, including entries below the cutoff.
+            if (pivotRow >= 0) {
+                final double step = tableau.getEntry(pivotRow, rhsColumn) / largestPivot;
                 for (int k = firstRow; k < height; k++) {
-
-                    if (k == i) {
+                    if (k == pivotRow) {
                         continue;
                     }
-
                     final double predictedRhs = FusedArithmetic.fma(
                             -tableau.getEntry(k, pivotColumn),
                             step,
@@ -1699,26 +1764,18 @@ public final class StabilizedSimplexSolver extends SimplexSolver {
 
                     if (!Double.isFinite(predictedRhs)
                             || predictedRhs < -guardTolerance) {
-
                         rejectedGuard++;
-
-                        largestRejectedPivot = Math.max(
-                                largestRejectedPivot, entry);
-
+                        largestRejectedPivot = Math.max(largestRejectedPivot, largestPivot);
                         if (predictedRhs < minimumPredictedRhs) {
                             minimumPredictedRhs = predictedRhs;
                             worstGuardRow = k;
                             worstGuardColumn = pivotColumn;
                         }
 
-                        admissible = false;
+                        pivotRow = guardedAlternative(tableau, pivotColumn, pivotRow,
+                                maximumStep, feasibilityTolerance, guardTolerance);
                         break;
                     }
-                }
-
-                if (admissible) {
-                    largestPivot = entry;
-                    pivotRow = i;
                 }
             }
 
@@ -1738,7 +1795,7 @@ public final class StabilizedSimplexSolver extends SimplexSolver {
                                 + " | rejectedColumns="
                                 + rejectedColumns
                                 + " | pivot="
-                                + largestPivot);
+                                + tableau.getEntry(pivotRow, pivotColumn));
             }
 
 
