@@ -29,6 +29,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
 
     private static final int MAX_ITERS = 50_000;
     private static final double TOL = 1e-6;
+    private static final BigDecimal EXACT_TOL = new BigDecimal(TOL);
     // Match the Phase 2 reduced-cost test in StabilizedSimplexSolver.
     private static final double OPTIMALITY_TOLERANCE = 1e-6d;
 
@@ -528,24 +529,8 @@ public final class CommonsMathSolver implements LPSolverAdapter {
             }
 
             if (constant) {
-                final boolean satisfied;
-
-                switch (relationship) {
-                    case EQ:
-                        satisfied = rhs.signum() == 0;
-                        break;
-                    case LEQ:
-                        satisfied = rhs.signum() >= 0;
-                        break;
-                    case GEQ:
-                        satisfied = rhs.signum() <= 0;
-                        break;
-                    default:
-                        throw new IllegalArgumentException(
-                                "Unknown relationship.");
-                }
-
-                if (!satisfied) {
+                // The residual of a constant row is zero minus the shifted RHS.
+                if (violation(c.getRelation(), rhs.negate()).compareTo(EXACT_TOL) > 0) {
                     return failedSolution(vars);
                 }
 
@@ -826,6 +811,20 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                 e -> e.getValue().signum() == 0);
 
         return terms;
+    }
+
+    private static BigDecimal violation(
+            Constraint.Relation relation, BigDecimal residual) {
+        switch (relation) {
+            case EQ:
+                return residual.abs();
+            case LEQ:
+                return residual.max(BigDecimal.ZERO);
+            case GEQ:
+                return residual.negate().max(BigDecimal.ZERO);
+            default:
+                throw new IllegalArgumentException("Unknown relationship.");
+        }
     }
 
     // Floor of log2 for positive finite values, including subnormals.

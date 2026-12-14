@@ -2,6 +2,8 @@
 package org.optsolvx.tests.lp.commonsmath;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.optsolvx.backend.commonsmath.CommonsMathSolver;
 import org.optsolvx.model.AbstractLPModel;
 import org.optsolvx.model.Constraint;
@@ -578,6 +580,41 @@ public class CommonsMathSolverTest extends BaseLPSolverTest {
             assertFalse(sol.isFeasible());
             assertTrue(Double.isNaN(sol.getObjectiveValue()));
         }
+    }
+
+    @Test
+    void testFixedDecimalEquality() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.1d, 0.1d);
+        model.addConstraint("balance", Map.of("x", 3.0d),
+                Constraint.Relation.EQ, 0.3d);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(0.1d, sol.getVariableValues().get("x"), TOL);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Constraint.Relation.class)
+    void testConstantConstraintTolerance(Constraint.Relation relation) {
+        // With x fixed at zero, a negative RHS violates LEQ and vice versa.
+        final double sign = relation == Constraint.Relation.GEQ ? 1.0d : -1.0d;
+        assertAll(
+                () -> assertTrue(constantFeasible(relation, sign * Math.nextDown(TOL))),
+                () -> assertTrue(constantFeasible(relation, sign * TOL)),
+                () -> assertFalse(constantFeasible(relation, sign * Math.nextUp(TOL))),
+                () -> assertTrue(constantFeasible(relation, -sign * TOL)),
+                () -> assertEquals(relation != Constraint.Relation.EQ,
+                        constantFeasible(relation, -sign * Math.nextUp(TOL))));
+    }
+
+    private boolean constantFeasible(Constraint.Relation relation, double rhs) {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, 0.0d);
+        model.addConstraint("constant", Map.of("x", 1.0d), relation, rhs);
+        model.build();
+        return getSolver().solve(model).isFeasible();
     }
 
     @Test
