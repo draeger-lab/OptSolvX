@@ -119,7 +119,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                 }
 
                 final Map<Integer, BigDecimal> terms =
-                        aggregate(model, c, root, sign);
+                        aggregate(model, c.getCoefficients(), root, sign);
 
                 terms.entrySet().removeIf(e ->
                         lower[e.getKey()] == 0.0d
@@ -401,28 +401,52 @@ public final class CommonsMathSolver implements LPSolverAdapter {
 
         final double[] objective = new double[m];
 
+        for (Double coefficient
+                : model.getObjectiveCoefficients().values()) {
 
+            if (coefficient == null
+                    || !Double.isFinite(coefficient)) {
+                return failedSolution(vars);
+            }
+        }
 
-        // Transform objective coefficients.
-        for (Map.Entry<String, Double> e
-                : model.getObjectiveCoefficients().entrySet()) {
+        // Aggregate signed objective coefficients before scaling.
+        for (Map.Entry<Integer, BigDecimal> e
+                : aggregate(
+                model,
+                model.getObjectiveCoefficients(),
+                root,
+                sign).entrySet()) {
 
-            final int i = model.getVariableIndex(e.getKey());
-            final int r = root[i];
+            final int r = e.getKey();
+            final BigDecimal coefficient = e.getValue();
 
             if (index[r] >= 0) {
 
-                objective[index[r]] +=
-                        e.getValue() * sign[i]
-                                * orientation[r]
-                                * columnScale[index[r]];
+                final double scaled = coefficient
+                        .multiply(BigDecimal.valueOf(orientation[r]))
+                        .multiply(new BigDecimal(columnScale[index[r]]))
+                        .doubleValue();
+
+                if (!Double.isFinite(scaled) || scaled == 0.0d) {
+                    return failedSolution(vars);
+                }
+
+                objective[index[r]] = scaled;
             }
 
             if (negativeIndex[r] >= 0) {
 
-                objective[negativeIndex[r]] -=
-                        e.getValue() * sign[i]
-                                * columnScale[negativeIndex[r]];
+                final double scaled = coefficient.negate()
+                        .multiply(new BigDecimal(
+                                columnScale[negativeIndex[r]]))
+                        .doubleValue();
+
+                if (!Double.isFinite(scaled) || scaled == 0.0d) {
+                    return failedSolution(vars);
+                }
+
+                objective[negativeIndex[r]] = scaled;
             }
         }
 
@@ -438,7 +462,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
             BigDecimal rhs = new BigDecimal(c.getRhs());
 
             for (Map.Entry<Integer, BigDecimal> e
-                    : aggregate(model, c, root, sign).entrySet()) {
+                    : aggregate(model, c.getCoefficients(), root, sign).entrySet()) {
 
                 final int r = e.getKey();
 
@@ -650,7 +674,6 @@ public final class CommonsMathSolver implements LPSolverAdapter {
 
             double boundViolation = 0.0d;
             double constraintViolation = 0.0d;
-            double objectiveValue = 0.0d;
 
             // Reconstruct original variables.
             for (int i = 0; i < n; i++) {
@@ -689,12 +712,18 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                         value - vars.get(i).getUpperBound());
             }
 
+            // Recompute the objective using exact accumulation.
+            BigDecimal exactObjective = BigDecimal.ZERO;
+
             for (Map.Entry<String, Double> e
                     : model.getObjectiveCoefficients().entrySet()) {
 
-                objectiveValue += e.getValue()
-                        * values.get(e.getKey());
+                exactObjective = exactObjective.add(
+                        new BigDecimal(e.getValue()).multiply(
+                                new BigDecimal(values.get(e.getKey()))));
             }
+
+            final double objectiveValue = exactObjective.doubleValue();
 
             // Validate constraints in the original coordinates.
             for (Constraint c : model.getConstraints()) {
@@ -762,7 +791,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
     // Aggregate signed aliases using exact coefficient arithmetic.
     private static Map<Integer, BigDecimal> aggregate(
             AbstractLPModel model,
-            Constraint constraint,
+            Map<String, Double> coefficients,
             int[] root,
             int[] sign) {
 
@@ -770,7 +799,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                 new LinkedHashMap<>();
 
         for (Map.Entry<String, Double> e
-                : constraint.getCoefficients().entrySet()) {
+                : coefficients.entrySet()) {
 
             final int i = model.getVariableIndex(e.getKey());
 

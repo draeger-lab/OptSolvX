@@ -458,4 +458,58 @@ public class CommonsMathSolverTest extends BaseLPSolverTest {
 
         assertEquals(10.0d, first.getObjectiveValue(), TOL);
     }
+
+    @Test
+    void testMergedObjectiveCancellation() {
+        AbstractLPModel model = new AbstractLPModel();
+
+        model.addVariable("x", 0.0d, 1.0d);
+        model.addVariable("y", 0.0d, 1.0d);
+        model.addVariable("z", 0.0d, 1.0d);
+
+        model.addConstraint(
+                "couplingXY",
+                Map.of("x", 1.0d, "y", -1.0d),
+                Constraint.Relation.EQ,
+                0.0d);
+
+        model.addConstraint(
+                "couplingYZ",
+                Map.of("y", 1.0d, "z", -1.0d),
+                Constraint.Relation.EQ,
+                0.0d);
+
+        model.setObjective(
+                Map.of("x", 1e16d, "y", 1.0d, "z", -1e16d),
+                OptimizationDirection.MAXIMIZE);
+
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+
+        assertTrue(sol.isFeasible());
+        assertEquals(1.0d, sol.getVariableValues().get("x"), TOL);
+        assertEquals(1.0d, sol.getVariableValues().get("y"), TOL);
+        assertEquals(1.0d, sol.getVariableValues().get("z"), TOL);
+        assertEquals(1.0d, sol.getObjectiveValue(), TOL);
+    }
+    @Test
+    void testFixedObjectiveCancellation() {
+        AbstractLPModel model = new AbstractLPModel();
+
+        model.addVariable("x", 1.0d, 1.0d);
+        model.addVariable("y", 1.0d, 1.0d);
+        model.addVariable("z", 1.0d, 1.0d);
+
+        model.setObjective(
+                Map.of("x", 1e16d, "y", 1.0d, "z", -1e16d),
+                OptimizationDirection.MAXIMIZE);
+
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+
+        assertTrue(sol.isFeasible());
+        assertEquals(1.0d, sol.getObjectiveValue(), TOL);
+    }
 }
