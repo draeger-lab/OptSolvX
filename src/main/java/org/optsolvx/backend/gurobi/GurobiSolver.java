@@ -158,8 +158,6 @@ public final class GurobiSolver implements LPSolverAdapter {
 
             final double divisor = constraintDivisor(row);
 
-
-
             if (hasSmallCoefficient(row, divisor)) {
 
                 if (!isSignDefiniteZeroEquality(model, row)) {
@@ -229,9 +227,7 @@ public final class GurobiSolver implements LPSolverAdapter {
         }
 
         // Scale uniformly small objective coefficients.
-        final double divisor =
-                largest > 0.0d && largest < 1.0d
-                        ? largest : 1.0d;
+        final double divisor = normalizationDivisor(largest);
 
         lp.setObjective(
                 expression(model, columns, objective, divisor),
@@ -294,7 +290,7 @@ public final class GurobiSolver implements LPSolverAdapter {
      * Detects coefficients that Gurobi would discard
      * after normalization.
      */
-     static boolean hasSmallCoefficient(
+    static boolean hasSmallCoefficient(
             Constraint row, double divisor) {
 
         for (Double value : row.getCoefficients().values()) {
@@ -316,7 +312,7 @@ public final class GurobiSolver implements LPSolverAdapter {
      * Checks whether all terms of a homogeneous equality
      * have the same sign throughout their variable domains.
      */
-     static boolean isSignDefiniteZeroEquality(
+    static boolean isSignDefiniteZeroEquality(
             AbstractLPModel model, Constraint row) {
 
         if (row.getRelation() != Constraint.Relation.EQ
@@ -370,8 +366,19 @@ public final class GurobiSolver implements LPSolverAdapter {
             );
         }
 
-        return largest > 0.0d && largest < 1.0d
-                ? largest : 1.0d;
+        return normalizationDivisor(largest);
+    }
+
+    // A power of two preserves all bits when scaling small finite values up.
+    private static double normalizationDivisor(double largest) {
+        if (largest == 0.0d || largest >= 1.0d) {
+            return 1.0d;
+        }
+        // Normalize subnormals first to recover the true binary exponent.
+        int exponent = largest < Double.MIN_NORMAL
+                ? Math.getExponent(Math.scalb(largest, 54)) - 54
+                : Math.getExponent(largest);
+        return Math.scalb(1.0d, exponent);
     }
 
     private static double finiteCoefficient(Double coefficient) {

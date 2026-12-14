@@ -120,10 +120,13 @@ the Gurobi dependency if they want to use this backend:
 
 **Numerical handling:**
 
-- Normalization of uniformly small objective coefficients
-- Normalization of uniformly small constraint rows
+- Power-of-two scaling of uniformly small objectives and constraint rows
 - Zero-flux derivation for sign-definite homogeneous equalities
-- Independent validation of variable bounds, constraints and objective values
+- Absolute feasibility tolerance of `1e-6` in original LP units, with exact
+  products and sums of the stored binary values
+- Independent objective recomputation with one final rounding to `double`.
+  Only the internal comparison with Gurobi also accepts an adjacent finite
+  `double` when its spacing exceeds `1e-6`. The recomputed value is returned.
 - Explicit rejection of constraint coefficients below Gurobi's supported
   threshold when they cannot be safely transformed by the adapter
 

@@ -50,11 +50,17 @@ final class GurobiResult {
 
         BigDecimal exact = LpValidation.dot(model.getObjectiveCoefficients(), values);
         double objective = exact == null ? Double.NaN : exact.doubleValue();
-        if (!Double.isFinite(objective)
-                || Math.abs(objective - reportedObjective) > LpValidation.TOLERANCE) {
+        if (!Double.isFinite(objective) || !consistentObjective(objective, reportedObjective)) {
             return failed(model);
         }
         return new LPSolution(values, objective, true);
+    }
+
+    // Native accumulation can round to a neighbour. Never apply this to feasibility.
+    private static boolean consistentObjective(double objective, double reported) {
+        return Math.abs(objective - reported) <= LpValidation.TOLERANCE
+                || reported == Math.nextDown(objective)
+                || reported == Math.nextUp(objective);
     }
 
     static LPSolution failed(AbstractLPModel model) {

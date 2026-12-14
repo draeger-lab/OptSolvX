@@ -280,4 +280,20 @@ class GurobiSolverTest extends BaseLPSolverTest {
                 1e-6d
         );
     }
+
+    @Test
+    void acceptsLargeObjectivesAfterScaling() {
+        for (double sign : new double[]{1.0d, -1.0d}) {
+            AbstractLPModel model = new AbstractLPModel();
+            model.addVariable("x", 1.0d, 1.0d);
+            model.addVariable("y", 1e12d, 1e12d);
+            model.setObjective(Map.of("x", sign * 0.1d, "y", sign * 0.03d),
+                    OptimizationDirection.MAXIMIZE);
+            model.build();
+
+            LPSolution solution = getSolver().solve(model);
+            assertTrue(solution.isFeasible());
+            assertEquals(sign * 30000000000.1d, solution.getObjectiveValue());
+        }
+    }
 }
