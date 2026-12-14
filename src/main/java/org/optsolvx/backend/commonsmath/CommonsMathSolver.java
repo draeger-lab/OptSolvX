@@ -41,6 +41,18 @@ public final class CommonsMathSolver implements LPSolverAdapter {
             return solveAttempt(model, false);
         }
 
+        // Reject non-finite input before exact presolve arithmetic.
+        for (Constraint row : model.getConstraints()) {
+            if (!Double.isFinite(row.getRhs())) {
+                return failedSolution(model.getVariables());
+            }
+            for (Double coefficient : row.getCoefficients().values()) {
+                if (coefficient == null || !Double.isFinite(coefficient)) {
+                    return failedSolution(model.getVariables());
+                }
+            }
+        }
+
         // Prefer a smaller tableau for large LPs.
         final boolean lowerShiftFirst =
                 model.getVariables().size() >= 8192;
@@ -664,7 +676,6 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                     new LinkedHashMap<>();
 
             double boundViolation = 0.0d;
-            double constraintViolation = 0.0d;
 
             // Reconstruct original variables.
             for (int i = 0; i < n; i++) {
@@ -716,36 +727,6 @@ public final class CommonsMathSolver implements LPSolverAdapter {
 
             final double objectiveValue = exactObjective.doubleValue();
 
-            // Validate constraints in the original coordinates.
-            for (Constraint c : model.getConstraints()) {
-                double lhs = 0.0d;
-
-                for (Map.Entry<String, Double> e
-                        : c.getCoefficients().entrySet()) {
-
-                    lhs += e.getValue()
-                            * values.get(e.getKey());
-                }
-
-                final double residual = lhs - c.getRhs();
-
-                switch (c.getRelation()) {
-                    case EQ:
-                        constraintViolation = Math.max(
-                                constraintViolation,
-                                Math.abs(residual));
-                        break;
-                    case LEQ:
-                        constraintViolation = Math.max(
-                                constraintViolation, residual);
-                        break;
-                    case GEQ:
-                        constraintViolation = Math.max(
-                                constraintViolation, -residual);
-                        break;
-                }
-            }
-
             SOLVER_LOGGER.fine("Iterations: "
                     + solver.getIterations());
 
@@ -754,14 +735,10 @@ public final class CommonsMathSolver implements LPSolverAdapter {
             SOLVER_LOGGER.fine("Maximum bound violation: "
                     + boundViolation);
 
-            SOLVER_LOGGER.fine("Maximum constraint violation: "
-                    + constraintViolation);
-
             if (!Double.isFinite(objectiveValue)
                     || !Double.isFinite(boundViolation)
-                    || !Double.isFinite(constraintViolation)
                     || boundViolation > TOL
-                    || constraintViolation > TOL) {
+                    || !validateConstraints(model.getConstraints(), values)) {
                 return failedSolution(vars);
             }
 
@@ -811,6 +788,45 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                 e -> e.getValue().signum() == 0);
 
         return terms;
+    }
+
+    // Accumulate the original residual exactly, including the RHS.
+    private static boolean validateConstraints(
+            List<Constraint> constraints, Map<String, Double> values) {
+        BigDecimal maximum = BigDecimal.ZERO;
+
+        for (Constraint c : constraints) {
+            if (!Double.isFinite(c.getRhs())) {
+                return false;
+            }
+            BigDecimal residual = new BigDecimal(-c.getRhs());
+            for (Map.Entry<String, Double> term : c.getCoefficients().entrySet()) {
+                final Double coefficient = term.getValue();
+                final Double value = values.get(term.getKey());
+                if (coefficient == null || !Double.isFinite(coefficient)
+                        || value == null || !Double.isFinite(value)) {
+                    return false;
+                }
+
+                // Avoid decimal products for zero and unit terms.
+                if (value == 0.0d || coefficient == 0.0d) {
+                    continue;
+                }
+                final BigDecimal x = new BigDecimal(value);
+                if (coefficient == 1.0d) {
+                    residual = residual.add(x);
+                } else if (coefficient == -1.0d) {
+                    residual = residual.subtract(x);
+                } else {
+                    residual = residual.add(new BigDecimal(coefficient).multiply(x));
+                }
+            }
+
+            maximum = maximum.max(violation(c.getRelation(), residual));
+        }
+
+        SOLVER_LOGGER.fine("Maximum constraint violation: " + maximum);
+        return maximum.compareTo(EXACT_TOL) <= 0;
     }
 
     private static BigDecimal violation(

@@ -12,6 +12,9 @@ import org.optsolvx.solver.LPSolution;
 import org.optsolvx.solver.LPSolverAdapter;
 import org.optsolvx.tests.lp.BaseLPSolverTest;
 
+import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -615,6 +618,102 @@ public class CommonsMathSolverTest extends BaseLPSolverTest {
         model.addConstraint("constant", Map.of("x", 1.0d), relation, rhs);
         model.build();
         return getSolver().solve(model).isFeasible();
+    }
+
+    private static Map<String, Double> cancellationTerms() {
+        Map<String, Double> terms = new LinkedHashMap<>();
+        terms.put("x", 1.0d);
+        terms.put("y", 1.0d);
+        terms.put("z", 1.0d);
+        return terms;
+    }
+
+    @Test
+    void testCancellationInOriginalConstraint() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 1e16d, 1e16d);
+        model.addVariable("y", 1.0d, 1.0d);
+        model.addVariable("z", -1e16d, -1e16d);
+        model.addConstraint("balance", cancellationTerms(), Constraint.Relation.EQ, 1.0d);
+        model.build();
+
+        assertTrue(getSolver().solve(model).isFeasible());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Constraint.Relation.class)
+    void testHiddenConstraintViolation(Constraint.Relation relation)
+            throws ReflectiveOperationException {
+        final boolean lower = relation == Constraint.Relation.GEQ;
+        final double sign = lower ? -1.0d : 1.0d;
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", sign * 1e16d, sign * 1e16d);
+        model.addVariable("y", sign, sign);
+        // z remains active. The shifted RHS rounds away the unit term.
+        model.addVariable("z", Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
+        Constraint row = model.addConstraint("balance", cancellationTerms(), relation, 0.0d);
+        model.setObjective(Map.of("z", sign), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        Map<String, Double> candidate =
+                Map.of("x", sign * 1e16d, "y", sign, "z", -sign * 1e16d);
+        assertAll(
+                () -> assertFalse(validate(row, candidate)),
+                () -> assertFalse(getSolver().solve(model).isFeasible()));
+    }
+
+    @Test
+    void testOriginalResidualPrecision() throws ReflectiveOperationException {
+        Constraint largeRhs = new Constraint("large", Map.of("x", 1.0d, "y", 1.0d),
+                Constraint.Relation.EQ, 1e16d);
+        Constraint tinyExcess = new Constraint("tiny", Map.of("x", 1.0d, "y", 1.0d),
+                Constraint.Relation.LEQ, 0.0d);
+        Constraint products = new Constraint("products", Map.of("x", 2.0d, "y", -2.0d),
+                Constraint.Relation.EQ, 0.0d);
+
+        assertAll(
+                () -> assertFalse(validate(largeRhs, Map.of("x", 1e16d, "y", 1.0d))),
+                () -> assertFalse(validate(tinyExcess, Map.of("x", TOL, "y", Double.MIN_VALUE))),
+                () -> assertTrue(validate(products, Map.of(
+                        "x", Double.MAX_VALUE, "y", Double.MAX_VALUE))),
+                () -> assertFalse(validate(products, Map.of(
+                        "x", Double.MAX_VALUE, "y", 0.0d))));
+    }
+
+    @Test
+    void testInvalidConstraintValues() throws ReflectiveOperationException {
+        Constraint row = new Constraint("row", Map.of("x", 1.0d), Constraint.Relation.EQ, 0.0d);
+        assertFalse(validate(row, Map.of()));
+        for (double invalid : new double[]{
+                Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            assertFalse(validate(row, Map.of("x", invalid)));
+            assertFalse(validate(new Constraint("bad", Map.of("x", invalid),
+                    Constraint.Relation.EQ, 0.0d), Map.of("x", 0.0d)));
+            assertFalse(validate(new Constraint("bad", Map.of("x", 1.0d),
+                    Constraint.Relation.LEQ, invalid), Map.of("x", 0.0d)));
+        }
+    }
+
+    @Test
+    void testNonFiniteConstraintInput() {
+        for (double[] row : new double[][]{
+                {Double.NaN, 0.0d}, {1.0d, Double.POSITIVE_INFINITY}}) {
+            AbstractLPModel model = new AbstractLPModel();
+            model.addVariable("x", 0.0d, 1.0d);
+            model.addConstraint("bad", Map.of("x", row[0]), Constraint.Relation.EQ, row[1]);
+            model.build();
+
+            assertFalse(getSolver().solve(model).isFeasible());
+        }
+    }
+
+    // Exercise the final validator independently of presolve.
+    private static boolean validate(Constraint row, Map<String, Double> values)
+            throws ReflectiveOperationException {
+        Method method = CommonsMathSolver.class.getDeclaredMethod(
+                "validateConstraints", List.class, Map.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(null, List.of(row), values);
     }
 
     @Test
