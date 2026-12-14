@@ -717,6 +717,47 @@ public class CommonsMathSolverTest extends BaseLPSolverTest {
     }
 
     @Test
+    void testNoConstraintMinimum() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, Double.POSITIVE_INFINITY);
+        model.setObjective(Map.of("x", 1.0d), OptimizationDirection.MINIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(0.0d, sol.getVariableValues().get("x"), TOL);
+        assertEquals(0.0d, sol.getObjectiveValue(), TOL);
+    }
+
+    @Test
+    void testNoConstraintUnbounded() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, Double.POSITIVE_INFINITY);
+        model.setObjective(Map.of("x", 1.0d), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertFalse(sol.isFeasible());
+        assertTrue(Double.isNaN(sol.getObjectiveValue()));
+    }
+
+    @Test
+    void testAllRowsRemovedByPresolve() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 4.0d, Double.POSITIVE_INFINITY);
+        model.addVariable("y", 2.0d, 2.0d);
+        model.addConstraint("fixed", Map.of("y", 3.0d), Constraint.Relation.EQ, 6.0d);
+        model.setObjective(Map.of("x", -1.0d, "y", 3.0d), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(4.0d, sol.getVariableValues().get("x"), TOL);
+        assertEquals(2.0d, sol.getVariableValues().get("y"), TOL);
+        assertEquals(2.0d, sol.getObjectiveValue(), TOL);
+    }
+
+    @Test
     void testRepeatedSolve() {
         LPSolverAdapter solver = getSolver();
 

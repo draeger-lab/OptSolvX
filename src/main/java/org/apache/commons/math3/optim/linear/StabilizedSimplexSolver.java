@@ -2,6 +2,9 @@ package org.apache.commons.math3.optim.linear;
 
 import org.apache.commons.math3.linear.ArrayRealVector;
 import org.apache.commons.math3.linear.DecompositionSolver;
+import org.apache.commons.math3.linear.RealVector;
+import org.apache.commons.math3.optim.PointValuePair;
+import org.apache.commons.math3.optim.nonlinear.scalar.GoalType;
 
 import java.util.Locale;
 
@@ -23,7 +26,10 @@ public final class StabilizedSimplexSolver extends SimplexSolver {
 
 
     @Override
-    public org.apache.commons.math3.optim.PointValuePair doOptimize() {
+    public PointValuePair doOptimize() {
+        if (getConstraints().isEmpty()) {
+            return solveWithoutRows();
+        }
 
         final SimplexTableau tableau = new SimplexTableau(
                 getFunction(),
@@ -177,6 +183,26 @@ public final class StabilizedSimplexSolver extends SimplexSolver {
     }
 
 
+
+    // With no rows, either the origin is optimal or a coordinate ray improves it.
+    private PointValuePair solveWithoutRows() {
+        final RealVector costs = getFunction().getCoefficients();
+        final boolean maximize = getGoalType() == GoalType.MAXIMIZE;
+
+        for (int j = 0; j < costs.getDimension(); j++) {
+            final double cost = costs.getEntry(j);
+            if (!Double.isFinite(cost)) {
+                throw new IllegalStateException("Non-finite objective coefficient.");
+            }
+            if (cost != 0.0d && (!isRestrictedToNonNegative()
+                    || (maximize ? cost > 0.0d : cost < 0.0d))) {
+                throw new UnboundedSolutionException();
+            }
+        }
+
+        return new PointValuePair(new double[costs.getDimension()],
+                getFunction().getConstantTerm());
+    }
 
     private boolean hasFeasiblePhase1Basis(
             SimplexTableau tableau) {
