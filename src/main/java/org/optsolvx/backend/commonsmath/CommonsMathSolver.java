@@ -488,9 +488,13 @@ public final class CommonsMathSolver implements LPSolverAdapter {
 
                     if (negativeIndex[r] >= 0) {
 
-                        coefficients[negativeIndex[r]] =
-                                -e.getValue().doubleValue()
+                        final double negative = -e.getValue().doubleValue()
                                 * columnScale[negativeIndex[r]];
+
+                        if (!Double.isFinite(negative) || negative == 0.0d) {
+                            return failedSolution(vars);
+                        }
+                        coefficients[negativeIndex[r]] = negative;
                     }
                 }
             }
@@ -552,8 +556,8 @@ public final class CommonsMathSolver implements LPSolverAdapter {
             }
 
 
-            // Normalize the row using a power-of-two factor.
-            double maximum = Math.abs(rhs.doubleValue());
+            // A large RHS must not push the pivot below the cutoff.
+            double maximum = 0.0d;
 
             for (double coefficient : coefficients) {
                 maximum = Math.max(
@@ -566,12 +570,11 @@ public final class CommonsMathSolver implements LPSolverAdapter {
                 return failedSolution(vars);
             }
 
-            final double factor = Math.scalb(
-                    1.0d, -Math.getExponent(maximum));
+            final int shift = -binaryExponent(maximum);
 
             for (int j = 0; j < m; j++) {
                 final double previous = coefficients[j];
-                coefficients[j] *= factor;
+                coefficients[j] = Math.scalb(previous, shift);
 
                 if (!Double.isFinite(coefficients[j])
                         || (previous != 0.0d
@@ -581,7 +584,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
             }
 
             final double scaledRhs =
-                    rhs.doubleValue() * factor;
+                    Math.scalb(rhs.doubleValue(), shift);
 
             if (!Double.isFinite(scaledRhs)
                     || (rhs.signum() != 0
@@ -822,6 +825,13 @@ public final class CommonsMathSolver implements LPSolverAdapter {
         return terms;
     }
 
+    // Floor of log2 for positive finite values, including subnormals.
+    private static int binaryExponent(double value) {
+        return value < Double.MIN_NORMAL
+                ? Math.getExponent(Math.scalb(value, 54)) - 54
+                : Math.getExponent(value);
+    }
+
     /**
      * Scales small objective coefficients without changing the optimum.
      */
@@ -842,13 +852,7 @@ public final class CommonsMathSolver implements LPSolverAdapter {
             return objective;
         }
 
-        int exponent = Math.getExponent(maximum);
-
-        // Determine the actual exponent of subnormal values.
-        if (maximum < Double.MIN_NORMAL) {
-            exponent = Math.getExponent(
-                    Math.scalb(maximum, 54)) - 54;
-        }
+        final int exponent = binaryExponent(maximum);
 
         final double[] normalized = objective.clone();
 

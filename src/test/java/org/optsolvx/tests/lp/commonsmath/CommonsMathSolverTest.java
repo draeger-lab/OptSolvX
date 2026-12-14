@@ -427,6 +427,71 @@ public class CommonsMathSolverTest extends BaseLPSolverTest {
     }
 
     @Test
+    void testLargeRhsDoesNotHideLimitingCoefficient() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, Double.POSITIVE_INFINITY);
+        model.addConstraint("limit", Map.of("x", 1.0d),
+                Constraint.Relation.LEQ, 1e12d);
+        model.setObjective(Map.of("x", 1.0d), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(1e12d, sol.getVariableValues().get("x"), TOL);
+        assertEquals(1e12d, sol.getObjectiveValue(), TOL);
+    }
+
+    @Test
+    void testNegativeLargeRhs() {
+        for (Constraint.Relation relation : new Constraint.Relation[]{
+                Constraint.Relation.EQ, Constraint.Relation.GEQ}) {
+            AbstractLPModel model = new AbstractLPModel();
+            model.addVariable("x", Double.NEGATIVE_INFINITY, 0.0d);
+            model.addConstraint("limit", Map.of("x", 1.0d), relation, -1e12d);
+            model.setObjective(Map.of("x", 1.0d), OptimizationDirection.MINIMIZE);
+            model.build();
+
+            LPSolution sol = getSolver().solve(model);
+            assertTrue(sol.isFeasible(), relation.name());
+            assertEquals(-1e12d, sol.getVariableValues().get("x"), TOL);
+            assertEquals(-1e12d, sol.getObjectiveValue(), TOL);
+        }
+    }
+
+    @Test
+    void testSubnormalRow() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.addVariable("x", 0.0d, Double.POSITIVE_INFINITY);
+        model.addConstraint("limit", Map.of("x", Double.MIN_VALUE),
+                Constraint.Relation.LEQ, 3.0d * Double.MIN_VALUE);
+        model.setObjective(Map.of("x", 1.0d), OptimizationDirection.MAXIMIZE);
+        model.build();
+
+        LPSolution sol = getSolver().solve(model);
+        assertTrue(sol.isFeasible());
+        assertEquals(3.0d, sol.getObjectiveValue(), TOL);
+    }
+
+    @Test
+    void testUnrepresentableRowScaling() {
+        // Overflow of the RHS, underflow of the RHS or a nonzero term.
+        for (double[] row : new double[][]{
+                {Double.MIN_VALUE, 0.0d, 1.0d},
+                {4.0d, 0.0d, Double.MIN_VALUE},
+                {4.0d, Double.MIN_VALUE, 1.0d}}) {
+            AbstractLPModel model = new AbstractLPModel();
+            model.addVariable("x", 0.0d, 1.0d);
+            model.addVariable("y", 0.0d, 1.0d);
+            model.addConstraint("limit", Map.of("x", row[0], "y", row[1]),
+                    Constraint.Relation.LEQ, row[2]);
+            model.setObjective(Map.of("x", 1.0d), OptimizationDirection.MAXIMIZE);
+            model.build();
+
+            assertFalse(getSolver().solve(model).isFeasible());
+        }
+    }
+
+    @Test
     void testRepeatedSolve() {
         LPSolverAdapter solver = getSolver();
 
