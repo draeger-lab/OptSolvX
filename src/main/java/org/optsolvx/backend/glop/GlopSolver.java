@@ -16,6 +16,7 @@ import org.optsolvx.solver.LPSolverAdapter;
 import java.text.MessageFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 /**
@@ -25,6 +26,16 @@ public final class GlopSolver implements LPSolverAdapter {
 
     private static final Logger LOGGER =
             Logger.getLogger(GlopSolver.class.getName());
+
+    private final Supplier<MPSolver> solverFactory;
+
+    public GlopSolver() {
+        this(() -> MPSolver.createSolver("GLOP"));
+    }
+
+    GlopSolver(Supplier<MPSolver> solverFactory) {
+        this.solverFactory = solverFactory;
+    }
 
     @Override
     public LPSolution solve(AbstractLPModel model) {
@@ -72,10 +83,10 @@ public final class GlopSolver implements LPSolverAdapter {
         }
     }
 
-    private static AttemptResult solveAttempt(
+    private AttemptResult solveAttempt(
             AbstractLPModel model, boolean disablePresolve) {
 
-        MPSolver solver = MPSolver.createSolver("GLOP");
+        MPSolver solver = solverFactory.get();
 
         if (solver == null) {
             throw new IllegalStateException(
@@ -259,10 +270,9 @@ public final class GlopSolver implements LPSolverAdapter {
         // Solve the LP.
         MPSolver.ResultStatus status = solver.solve();
 
-        if (status != MPSolver.ResultStatus.OPTIMAL) {
+        LOGGER.fine(() -> MessageFormat.format("GLOP stopped with status {0}", status));
 
-            LOGGER.fine(() -> MessageFormat.format(
-                    "GLOP stopped with status {0}", status));
+        if (status != MPSolver.ResultStatus.OPTIMAL) {
 
             return new AttemptResult(
                     GlopResult.failed(model),
