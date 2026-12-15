@@ -6,18 +6,77 @@ import org.optsolvx.backend.gurobi.GurobiSolver;
 import org.optsolvx.backend.ojalgo.OjAlgoSolver;
 import org.optsolvx.backend.glop.GlopSolver;
 import org.optsolvx.model.AbstractLPModel;
+import org.optsolvx.solver.LPSolverAdapter;
 import org.optsolvx.solver.OptSolvXConfig;
 import org.optsolvx.solver.SolverRegistry;
+
+import java.util.ServiceLoader;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class SolverRegistryTest {
 
+    // Pin the external spellings independently of the production registry.
+    private static final String COMMONS_MATH = "commons-math";
+    private static final String OJALGO = "ojalgo";
+    private static final String GLOP = "glop";
+    private static final String GUROBI = "gurobi";
+
+    @Test
+    void exposesRegisteredNamesAndNormalizesAliases() {
+        Set<String> names = SolverRegistry.names();
+        assertTrue(names.containsAll(Set.of(COMMONS_MATH, OJALGO, GUROBI, GLOP, "cm", "commonsmath", "oj")));
+        assertThrows(UnsupportedOperationException.class, () -> names.remove(GUROBI));
+        assertInstanceOf(CommonsMathSolver.class, SolverRegistry.create(" CM "));
+        assertInstanceOf(CommonsMathSolver.class, SolverRegistry.create("CommonsMath"));
+        assertInstanceOf(OjAlgoSolver.class, SolverRegistry.create(" OJ "));
+        assertTrue(SolverRegistry.has(" GuRoBi "));
+    }
+
+    @Test
+    void serviceProvidersCanBeRegisteredUnderCustomNames() {
+        LPSolverAdapter provider = ServiceLoader.load(LPSolverAdapter.class).stream()
+                .filter(p -> p.type() == CommonsMathSolver.class).findFirst().orElseThrow().get();
+        Set<String> names = SolverRegistry.names();
+        SolverRegistry.register("test-provider", () -> provider);
+        SolverRegistry.registerAlias("test-alias", "test-provider");
+        assertTrue(names.contains("test-provider"));
+        assertSame(provider, SolverRegistry.create(" TEST-ALIAS "));
+    }
+
+    @Test
+    void rejectsInvalidSelectionsAndUnknownAliasTargets() {
+        assertFalse(SolverRegistry.has(null));
+        assertFalse(SolverRegistry.has("unknown-solver"));
+        assertThrows(IllegalArgumentException.class, () -> SolverRegistry.create(null));
+        assertThrows(IllegalArgumentException.class, () -> SolverRegistry.create("  "));
+        assertThrows(IllegalArgumentException.class,
+                () -> SolverRegistry.registerAlias("bad-alias", "unknown-solver"));
+        assertThrows(IllegalArgumentException.class,
+                () -> OptSolvXConfig.resolve(null, "unknown-solver"));
+    }
+
+    @Test
+    void modelPrecedesGlobalAndUnknownGlobalUsesDefault() {
+        String previous = OptSolvXConfig.getGlobalSolver();
+        try {
+            OptSolvXConfig.setGlobalSolver(GUROBI);
+            AbstractLPModel model = new AbstractLPModel();
+            model.setPreferredSolver(OJALGO);
+            assertInstanceOf(OjAlgoSolver.class, OptSolvXConfig.resolve(model, null));
+            OptSolvXConfig.setGlobalSolver("unknown-solver");
+            assertInstanceOf(CommonsMathSolver.class, OptSolvXConfig.resolve(null, null));
+        } finally {
+            OptSolvXConfig.setGlobalSolver(previous);
+        }
+    }
+
     @Test
     void createsCommonsMathSolver() {
         assertInstanceOf(
                 CommonsMathSolver.class,
-                SolverRegistry.create("commons-math")
+                SolverRegistry.create(COMMONS_MATH)
         );
     }
 
@@ -25,7 +84,7 @@ class SolverRegistryTest {
     void createsOjAlgoSolver() {
         assertInstanceOf(
                 OjAlgoSolver.class,
-                SolverRegistry.create("ojalgo")
+                SolverRegistry.create(OJALGO)
         );
     }
 
@@ -33,14 +92,14 @@ class SolverRegistryTest {
     void createsGurobiSolver() {
         assertInstanceOf(
                 GurobiSolver.class,
-                SolverRegistry.create("gurobi")
+                SolverRegistry.create(GUROBI)
         );
     }
 
     @Test
     void resolvesPreferredGurobiSolver() {
         AbstractLPModel model = new AbstractLPModel();
-        model.setPreferredSolver("gurobi");
+        model.setPreferredSolver(GUROBI);
 
         assertInstanceOf(
                 GurobiSolver.class,
@@ -51,11 +110,11 @@ class SolverRegistryTest {
     @Test
     void explicitOverrideHasPriority() {
         AbstractLPModel model = new AbstractLPModel();
-        model.setPreferredSolver("ojalgo");
+        model.setPreferredSolver(OJALGO);
 
         assertInstanceOf(
                 GurobiSolver.class,
-                OptSolvXConfig.resolve(model, "gurobi")
+                OptSolvXConfig.resolve(model, GUROBI)
         );
     }
 
@@ -64,7 +123,7 @@ class SolverRegistryTest {
         String previous = OptSolvXConfig.getGlobalSolver();
 
         try {
-            OptSolvXConfig.setGlobalSolver("gurobi");
+            OptSolvXConfig.setGlobalSolver(GUROBI);
 
             assertInstanceOf(
                     GurobiSolver.class,
@@ -87,14 +146,14 @@ class SolverRegistryTest {
     void createsGlopSolver() {
         assertInstanceOf(
                 GlopSolver.class,
-                SolverRegistry.create("glop")
+                SolverRegistry.create(GLOP)
         );
     }
 
     @Test
     void resolvesPreferredGlopSolver() {
         AbstractLPModel model = new AbstractLPModel();
-        model.setPreferredSolver("glop");
+        model.setPreferredSolver(GLOP);
 
         assertInstanceOf(
                 GlopSolver.class,
@@ -105,11 +164,11 @@ class SolverRegistryTest {
     @Test
     void explicitGlopOverrideHasPriority() {
         AbstractLPModel model = new AbstractLPModel();
-        model.setPreferredSolver("ojalgo");
+        model.setPreferredSolver(OJALGO);
 
         assertInstanceOf(
                 GlopSolver.class,
-                OptSolvXConfig.resolve(model, "glop")
+                OptSolvXConfig.resolve(model, GLOP)
         );
     }
 
@@ -118,7 +177,7 @@ class SolverRegistryTest {
         String previous = OptSolvXConfig.getGlobalSolver();
 
         try {
-            OptSolvXConfig.setGlobalSolver("glop");
+            OptSolvXConfig.setGlobalSolver(GLOP);
 
             assertInstanceOf(
                     GlopSolver.class,
