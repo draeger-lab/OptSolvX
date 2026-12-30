@@ -10,15 +10,48 @@ import java.util.function.Supplier;
 public final class SolverRegistry {
     private static final Map<String, Supplier<LPSolverAdapter>> SUPPLIERS = new ConcurrentHashMap<>();
 
-    static {
-        // Built-ins
-        register("commons-math", CommonsMathSolver::new);
-        register("ojalgo", OjAlgoSolver::new);
+    static final String DEFAULT_NAME = "commons-math";
 
-        // Example aliases
-        registerAlias("commonsmath", "commons-math");
-        registerAlias("cm", "commons-math");
-        registerAlias("oj", "ojalgo");
+    static {
+        registerBuiltIn(DEFAULT_NAME, CommonsMathSolver::new, "commonsmath", "cm");
+        registerBuiltIn("ojalgo", OjAlgoSolver::new, "oj");
+        registerBuiltIn("gurobi", SolverRegistry::createGurobi);
+    }
+
+    private static void registerBuiltIn(String name, Supplier<LPSolverAdapter> factory,
+                                        String... aliases) {
+        register(name, factory);
+        for (String alias : aliases) {
+            registerAlias(alias, name);
+        }
+    }
+
+    // Load the optional Gurobi backend only when selected.
+    private static LPSolverAdapter createGurobi() {
+        try {
+            Class.forName(
+                    "com.gurobi.gurobi.GRBModel",
+                    false,
+                    SolverRegistry.class.getClassLoader()
+            );
+
+            return Class.forName(
+                            "org.optsolvx.backend.gurobi.GurobiSolver"
+                    ).asSubclass(LPSolverAdapter.class)
+                    .getDeclaredConstructor()
+                    .newInstance();
+
+        } catch (ClassNotFoundException ex) {
+            throw new IllegalStateException(
+                    "Gurobi requires com.gurobi:gurobi on the runtime classpath.",
+                    ex
+            );
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            throw new IllegalStateException(
+                    "Cannot load the Gurobi backend. Check the runtime dependencies.",
+                    ex
+            );
+        }
     }
 
     private static String norm(String s) {
@@ -59,6 +92,10 @@ public final class SolverRegistry {
         return s.get();
     }
 
+    /**
+     * Returns a read-only live view of registered names, including aliases.
+     * Registration does not guarantee that optional dependencies are installed.
+     */
     public static Set<String> names() {
         return Collections.unmodifiableSet(SUPPLIERS.keySet());
     }
