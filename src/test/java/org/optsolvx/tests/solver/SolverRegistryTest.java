@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.optsolvx.backend.commonsmath.CommonsMathSolver;
 import org.optsolvx.backend.gurobi.GurobiSolver;
 import org.optsolvx.backend.ojalgo.OjAlgoSolver;
+import org.optsolvx.backend.glop.GlopSolver;
 import org.optsolvx.model.AbstractLPModel;
 import org.optsolvx.solver.LPSolverAdapter;
 import org.optsolvx.solver.OptSolvXConfig;
@@ -19,12 +20,13 @@ class SolverRegistryTest {
     // Pin the external spellings independently of the production registry.
     private static final String COMMONS_MATH = "commons-math";
     private static final String OJALGO = "ojalgo";
+    private static final String GLOP = "glop";
     private static final String GUROBI = "gurobi";
 
     @Test
     void exposesRegisteredNamesAndNormalizesAliases() {
         Set<String> names = SolverRegistry.names();
-        assertTrue(names.containsAll(Set.of(COMMONS_MATH, OJALGO, GUROBI, "cm", "commonsmath", "oj")));
+        assertTrue(names.containsAll(Set.of(COMMONS_MATH, OJALGO, GUROBI, GLOP, "cm", "commonsmath", "oj")));
         assertThrows(UnsupportedOperationException.class, () -> names.remove(GUROBI));
         assertInstanceOf(CommonsMathSolver.class, SolverRegistry.create(" CM "));
         assertInstanceOf(CommonsMathSolver.class, SolverRegistry.create("CommonsMath"));
@@ -138,5 +140,60 @@ class SolverRegistryTest {
                 IllegalArgumentException.class,
                 () -> SolverRegistry.create("unknown-solver")
         );
+    }
+
+    @Test
+    void resolvesNormalizedGlopNameWithoutChangingTheDefault() {
+        assertTrue(SolverRegistry.has(" GLoP "));
+        assertInstanceOf(GlopSolver.class, SolverRegistry.create(" GLoP "));
+        assertFalse(SolverRegistry.has("glop-unknown"));
+        assertThrows(IllegalArgumentException.class, () -> SolverRegistry.create("glop-unknown"));
+        assertInstanceOf(CommonsMathSolver.class, SolverRegistry.create("cm"));
+    }
+
+    @Test
+    void createsGlopSolver() {
+        assertInstanceOf(
+                GlopSolver.class,
+                SolverRegistry.create(GLOP)
+        );
+    }
+
+    @Test
+    void resolvesPreferredGlopSolver() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.setPreferredSolver(GLOP);
+
+        assertInstanceOf(
+                GlopSolver.class,
+                OptSolvXConfig.resolve(model, null)
+        );
+    }
+
+    @Test
+    void explicitGlopOverrideHasPriority() {
+        AbstractLPModel model = new AbstractLPModel();
+        model.setPreferredSolver(OJALGO);
+
+        assertInstanceOf(
+                GlopSolver.class,
+                OptSolvXConfig.resolve(model, GLOP)
+        );
+    }
+
+    @Test
+    void resolvesGlobalGlopSolver() {
+        String previous = OptSolvXConfig.getGlobalSolver();
+
+        try {
+            OptSolvXConfig.setGlobalSolver(GLOP);
+
+            assertInstanceOf(
+                    GlopSolver.class,
+                    OptSolvXConfig.resolve(null, null)
+            );
+        } finally {
+            OptSolvXConfig.setGlobalSolver(previous);
+        }
     }
 }
